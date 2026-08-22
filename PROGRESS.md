@@ -8,6 +8,7 @@ The CI workflow is still delivered at P0-T4 regardless of local build capability
 
 - [x] P0-T1  Verify build host; environment report recorded  2026-08-22  commit 3815254
 - [x] P0-T2  Scaffold Tauri 2 React-TS app with Tailwind uPlot Vitest ESLint and Rust deps  2026-08-22  anchor commit c1fb73d
+- [x] P0-T3  Lint gates: platform/mod.rs denies clippy::unwrap_used/expect_used; cargo fmt --check + clippy -D warnings + cargo test and npm typecheck/lint/test all green on empty project  2026-08-22  anchor commit 2bb9a6e
 
 > Note on hashes: the P0-T2 entry cites `c1fb73d`, the HEAD present immediately
 > before its delivery commit (same convention as the P0-T1 seed anchor above);
