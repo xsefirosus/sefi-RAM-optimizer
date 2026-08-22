@@ -12,6 +12,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
 pub mod error;
+pub mod handle;
 pub mod types;
 
 use self::error::ProviderError;
