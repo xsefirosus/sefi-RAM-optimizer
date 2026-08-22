@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   build:
     name: Gates + bundle (windows-latest)
@@ -20,21 +23,24 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Node LTS (24)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
           cache: npm
 
       - name: Set up Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        # Pinned to the head of the stable branch as of 2026-08-22 (branch snapshot, moves).
+        uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable-branch snapshot 2026-08-22
         with:
           components: rustfmt, clippy
 
       - name: Cache cargo builds (src-tauri scope)
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@49a0bdc70d2e1b713ca9e2869b211fcce03d3c1c # v2
         with:
           workspaces: src-tauri
 
@@ -74,18 +80,32 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $pfxPath = Join-Path $env:RUNNER_TEMP 'sefiram-signing.pfx'
-          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
-          $securePassword = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
-          $cert = @(Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation Cert:\CurrentUser\My -Password $securePassword)[0]
-          Remove-Item -LiteralPath $pfxPath -Force
-          Add-Content -Path $env:GITHUB_ENV -Value "TAURI_CERTIFICATE_THUMBPRINT=$($cert.Thumbprint)"
+          try {
+            [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+            $securePassword = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+            $cert = @(Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation Cert:\CurrentUser\My -Password $securePassword)[0]
+            Add-Content -Path $env:GITHUB_ENV -Value "TAURI_CERTIFICATE_THUMBPRINT=$($cert.Thumbprint)"
+          } finally {
+            Remove-Item -LiteralPath $pfxPath -Force -ErrorAction SilentlyContinue
+          }
           Write-Output "Signing certificate imported (thumbprint exported to TAURI_CERTIFICATE_THUMBPRINT)."
+
+      # Unsigned builds are unmistakable in the artifact list: the name carries a
+      # visible -unsigned suffix whenever the thumbprint is empty or unset.
+      - name: Compute bundle artifact name
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrEmpty($env:TAURI_CERTIFICATE_THUMBPRINT)) {
+            Add-Content -Path $env:GITHUB_ENV -Value 'ARTIFACT_NAME=sefiram-windows-bundle-unsigned'
+          } else {
+            Add-Content -Path $env:GITHUB_ENV -Value 'ARTIFACT_NAME=sefiram-windows-bundle-signed'
+          }
 
       - name: Build app bundle (tauri, release)
         run: npx tauri build
 
       - name: Upload installers (bundle directory)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: sefiram-windows-bundle
+          name: ${{ env.ARTIFACT_NAME }}
           path: src-tauri/target/release/bundle

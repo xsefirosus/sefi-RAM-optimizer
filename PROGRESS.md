@@ -16,6 +16,7 @@ The CI workflow is still delivered at P0-T4 regardless of local build capability
 
 - [x] P0-T4  CI workflow .github/workflows/build.yml on windows-latest: fmt clippy cargo-test typecheck lint vitest tauri-build, upload bundle artifact, optional code-signing from secrets (skipped when absent)  2026-08-22  anchor commit 86c4b37
   - push-run verification PENDING until a git remote exists; workflow validated locally only (yaml-lint PASS).
+  - security remediation applied 2026-08-22 per security review of anchor fb84985: workflow-scope `permissions: contents: read`, all five third-party actions SHA-pinned with version comments (dtolnay stable-branch snapshot 2026-08-22), checkout `persist-credentials: false`, artifact name carries `-unsigned` suffix when thumbprint absent, PFX cleanup moved to try/finally.
 
 > Note on hashes: this entry was authored inside the same commit that delivers it,
 > so it cannot cite that commit's own hash; `3815254` is the seed anchor commit.
