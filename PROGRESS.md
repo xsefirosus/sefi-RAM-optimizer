@@ -1,0 +1,33 @@
+# SefiRAM Optimizer — Progress
+
+**Build host:** verified Windows x86-64 (Microsoft Windows NT 10.0, build 26200) on 2026-08-22.
+`SEFIRAM_HOST_NOT_WINDOWS` is **not set**; local Windows builds apply.
+The CI workflow is still delivered at P0-T4 regardless of local build capability.
+
+## Task log
+
+- [x] P0-T1  Verify build host; environment report recorded  2026-08-22  commit 3815254
+
+> Note on hashes: this entry was authored inside the same commit that delivers it,
+> so it cannot cite that commit's own hash; `3815254` is the seed anchor commit.
+> The P0-T1 delivery commit appears immediately after the seed in `git log`.
+
+## Environment report (P0-T1)
+
+Measured 2026-08-22 by direct execution on the build host (PowerShell 5.1).
+One line per check; values are exact command output.
+
+| Check | Result | Measured value |
+|---|---|---|
+| OS / architecture | PASS | `Microsoft Windows NT 10.0.26200.0`; `PROCESSOR_ARCHITECTURE=AMD64`; registry `CurrentBuildNumber=26200`, `UBR=9168`, `DisplayVersion=25H2`. Registry `ProductName` string reads "Windows 10 Home" (stale branding value). |
+| rustc | PASS | `rustc 1.98.0 (88d9e12ae 2026-08-18)` — `C:\Users\Mary Rose\.cargo\bin\rustc.exe` |
+| cargo | PASS | `cargo 1.98.0 (797e8a9bc 2026-08-05)` — `C:\Users\Mary Rose\.cargo\bin` |
+| node | PASS | `v24.15.0` (requirement >= 20 satisfied) |
+| npm | PASS | `11.12.1` |
+| MSVC VC.Tools.x86.x64 | PASS | `vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath` → `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools` (Visual Studio Build Tools 2022) |
+| WebView2 runtime | PASS | Registry key `HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}` present (`pv=151.0.4129.101`) |
+| cargo-tauri CLI | GAP (expected) | `cargo tauri --version` → exit code 101, "no such command: `tauri`"; no `cargo-tauri` binary on PATH. Remediation: none needed now — P0-T2 scaffolds via `npm create tauri-app@latest`, whose devDependency `@tauri-apps/cli` provides `npm run tauri ...` without any global install. |
+
+Verdict: host qualifies for local real Windows builds. The only gap is the global
+cargo-tauri CLI, which P0-T2 makes unnecessary via the npm-local Tauri CLI. Nothing
+was installed during this task (no network installs permitted here).
