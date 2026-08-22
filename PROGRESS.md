@@ -14,6 +14,9 @@ The CI workflow is still delivered at P0-T4 regardless of local build capability
 > before its delivery commit (same convention as the P0-T1 seed anchor above);
 > the delivery commit appears directly after it in `git log`.
 
+- [x] P0-T4  CI workflow .github/workflows/build.yml on windows-latest: fmt clippy cargo-test typecheck lint vitest tauri-build, upload bundle artifact, optional code-signing from secrets (skipped when absent)  2026-08-22  anchor commit 86c4b37
+  - push-run verification PENDING until a git remote exists; workflow validated locally only (yaml-lint PASS).
+
 > Note on hashes: this entry was authored inside the same commit that delivers it,
 > so it cannot cite that commit's own hash; `3815254` is the seed anchor commit.
 > The P0-T1 delivery commit appears immediately after the seed in `git log`.

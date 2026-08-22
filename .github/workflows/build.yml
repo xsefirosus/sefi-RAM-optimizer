@@ -1,0 +1,91 @@
+name: build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    name: Gates + bundle (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    # Optional code signing: when WINDOWS_CERTIFICATE is absent the signing
+    # steps are skipped and the bundle is produced unsigned.
+    # Secrets are consumed only through these env mappings; they are never
+    # interpolated into run scripts and never echoed.
+    env:
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE || '' }}
+      WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node LTS (24)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Set up Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo builds (src-tauri scope)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      # ---- Frontend gates ----
+      - name: Frontend typecheck
+        run: npm run typecheck
+
+      - name: Frontend lint
+        run: npm run lint
+
+      - name: Frontend tests (vitest)
+        run: npm run test
+
+      # ---- Rust gates ----
+      - name: Rust format check
+        working-directory: src-tauri
+        run: cargo fmt --check
+
+      - name: Rust clippy (deny warnings)
+        working-directory: src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Rust tests
+        working-directory: src-tauri
+        run: cargo test
+
+      # ---- Optional code signing (official Tauri v2 flow) ----
+      # Decode the base64 PFX into the runner temp dir, import it into the
+      # current-user certificate store, and export its thumbprint so the
+      # bundler can pick it up for tauri.conf.json signing configuration.
+      - name: Import signing certificate and export thumbprint
+        if: env.WINDOWS_CERTIFICATE != ''
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pfxPath = Join-Path $env:RUNNER_TEMP 'sefiram-signing.pfx'
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $securePassword = ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+          $cert = @(Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation Cert:\CurrentUser\My -Password $securePassword)[0]
+          Remove-Item -LiteralPath $pfxPath -Force
+          Add-Content -Path $env:GITHUB_ENV -Value "TAURI_CERTIFICATE_THUMBPRINT=$($cert.Thumbprint)"
+          Write-Output "Signing certificate imported (thumbprint exported to TAURI_CERTIFICATE_THUMBPRINT)."
+
+      - name: Build app bundle (tauri, release)
+        run: npx tauri build
+
+      - name: Upload installers (bundle directory)
+        uses: actions/upload-artifact@v4
+        with:
+          name: sefiram-windows-bundle
+          path: src-tauri/target/release/bundle
