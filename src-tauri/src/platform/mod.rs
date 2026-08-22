@@ -15,6 +15,15 @@ pub mod error;
 pub mod handle;
 pub mod types;
 
+/// Windows implementation of [`SystemProvider`] (plan P1-T4 onward).
+/// Gated to Windows so the library still compiles on other hosts; the
+/// no-leak guard test (`tests/no_windows_outside_platform.rs`) keeps every
+/// `windows`-crate import inside this subtree.
+#[cfg(windows)]
+pub mod windows;
+#[cfg(windows)]
+pub use self::windows::WindowsProvider;
+
 use self::error::ProviderError;
 use self::types::{MemorySnapshot, ProcessDetail, ProcessSnapshot, SystemInfo, TrimOutcome};
 
