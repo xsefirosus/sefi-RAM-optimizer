@@ -7,3 +7,6 @@
 //! The [`crate::platform`] `SystemProvider` trait itself lands in Phase 1
 //! (task P1-T2); this module exists now to anchor its lint contract early.
 #![deny(clippy::unwrap_used, clippy::expect_used)]
+
+pub mod error;
+pub mod types;

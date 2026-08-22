@@ -22,6 +22,8 @@ The CI workflow is still delivered at P0-T4 regardless of local build capability
 > so it cannot cite that commit's own hash; `3815254` is the seed anchor commit.
 > The P0-T1 delivery commit appears immediately after the seed in `git log`.
 
+- [x] P1-T1  Platform snapshot types and provider error: platform/types.rs + platform/error.rs; serde Serialize+Deserialize rename_all=camelCase on all snapshot types (Option<T> → null), timestamp convention u64 Unix-epoch millis, six-variant ProviderError (thiserror) incl. Os(u32); TS mirror src/lib/types.ts exports 7 types 1:1 under strict mode; cargo tests pin the JSON wire format incl. flattened ProcessDetail round-trip  2026-08-22  anchor commit 45563ae
+
 ## Environment report (P0-T1)
 
 Measured 2026-08-22 by direct execution on the build host (PowerShell 5.1).
