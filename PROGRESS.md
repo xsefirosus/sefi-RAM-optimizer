@@ -7,6 +7,11 @@ The CI workflow is still delivered at P0-T4 regardless of local build capability
 ## Task log
 
 - [x] P0-T1  Verify build host; environment report recorded  2026-08-22  commit 3815254
+- [x] P0-T2  Scaffold Tauri 2 React-TS app with Tailwind uPlot Vitest ESLint and Rust deps  2026-08-22  anchor commit c1fb73d
+
+> Note on hashes: the P0-T2 entry cites `c1fb73d`, the HEAD present immediately
+> before its delivery commit (same convention as the P0-T1 seed anchor above);
+> the delivery commit appears directly after it in `git log`.
 
 > Note on hashes: this entry was authored inside the same commit that delivers it,
 > so it cannot cite that commit's own hash; `3815254` is the seed anchor commit.
