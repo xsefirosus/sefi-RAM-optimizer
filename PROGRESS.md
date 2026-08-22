@@ -23,6 +23,7 @@ The CI workflow is still delivered at P0-T4 regardless of local build capability
 > The P0-T1 delivery commit appears immediately after the seed in `git log`.
 
 - [x] P1-T1  Platform snapshot types and provider error: platform/types.rs + platform/error.rs; serde Serialize+Deserialize rename_all=camelCase on all snapshot types (Option<T> → null), timestamp convention u64 Unix-epoch millis, six-variant ProviderError (thiserror) incl. Os(u32); TS mirror src/lib/types.ts exports 7 types 1:1 under strict mode; cargo tests pin the JSON wire format incl. flattened ProcessDetail round-trip  2026-08-22  anchor commit 45563ae
+- [x] P1-T2  SystemProvider trait with no-leak guard test: platform/mod.rs defines the single OS seam (spec Section 4) — trait SystemProvider: Send + Sync, seven methods system_info / memory_snapshot / enumerate_processes / process_detail / foreground_pid / user_idle_millis / trim_working_set returning only P1-T1 plain-data types; unit test pins object safety and Send+Sync shareability for Arc<dyn SystemProvider>; integration guard tests/no_windows_outside_platform.rs walks every .rs under src/ except platform/ and fails on any windows:: path or `use windows` import (matcher deliberately simple+conservative, documented in-file) plus a harness self-check proving the walker scans real files, excludes platform/, and trips all four leak shapes without false-positives on prose/registry-string lines  2026-08-22  anchor commit c4c031e
 
 ## Environment report (P0-T1)
 
