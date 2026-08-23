@@ -109,11 +109,17 @@ fn guard_exempts_only_handle_rs_and_harness_still_bites() -> std::io::Result<()>
             "exempt file leaked into the scan set: {}",
             path.display()
         );
-        // Sibling platform files stay under surveillance:
-        if path.file_name().is_some_and(|name| name == "mod.rs") {
-            assert!(path.starts_with(src_dir.join("platform")));
-        }
     }
+    // Sibling platform files stay under surveillance: at least one other
+    // platform file (e.g. platform/mod.rs) must remain in the scan set.
+    // Note: P1-T8 adds `monitor/mod.rs` which is a valid non-platform
+    // `mod.rs` — the old per-file `mod.rs => platform` assert no longer holds.
+    assert!(
+        files
+            .iter()
+            .any(|p| p == &src_dir.join("platform").join("mod.rs")),
+        "platform/mod.rs missing from scan set; walker over-skipped"
+    );
 
     // Matcher pins: every forbidden shape trips…
     for leaky in [

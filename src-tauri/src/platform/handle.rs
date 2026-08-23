@@ -132,14 +132,27 @@ mod tests {
     use super::*;
     use std::os::windows::io::AsRawHandle;
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use windows::core::{Error as Win32Error, HRESULT};
     use windows::Win32::Foundation::{GetHandleInformation, ERROR_INVALID_HANDLE};
+
+    static HANDLE_TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
+    static HANDLE_TEST_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// Mints a real kernel handle (an open temp file) and strips std's RAII
     /// with `mem::forget` so exactly one owner — the test — holds it.
     fn open_owned_kernel_handle(tag: &str) -> (HANDLE, PathBuf) {
         let mut path: PathBuf = std::env::temp_dir();
-        path.push(format!("sefiram_p1t3_{tag}_{}.tmp", std::process::id()));
+        let count = HANDLE_TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+        // Include process id, thread id, and a monotonic counter so parallel
+        // tests never collide on the same temp path (previously only pid+tag).
+        let thread_id = format!("{:?}", std::thread::current().id());
+        path.push(format!(
+            "sefiram_p1t3_{tag}_{}_{}_{}.tmp",
+            std::process::id(),
+            thread_id.replace([' ', '(', ')'], "_"),
+            count
+        ));
         let file = match std::fs::File::create(&path) {
             Ok(file) => file,
             Err(error) => panic!("temp file creation failed: {error}"),
@@ -190,6 +203,7 @@ mod tests {
 
     #[test]
     fn wraps_real_kernel_handle_is_valid_then_drop_closes_it() {
+        let _guard = HANDLE_TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let (raw, path) = open_owned_kernel_handle("roundtrip");
         assert!(probe_alive(raw).is_ok(), "fixture handle must start alive");
 
@@ -212,6 +226,7 @@ mod tests {
 
     #[test]
     fn same_raw_value_wrapped_twice_cannot_double_close_on_its_own() {
+        let _guard = HANDLE_TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         // Caller-side contract violation: the SAME raw value enters two
         // wrappers. The type cannot prevent this (documented ceiling) — what
         // it guarantees is one `Drop` per value, never a spontaneous second
@@ -237,6 +252,7 @@ mod tests {
 
     #[test]
     fn drop_over_already_dead_handle_swallows_close_failure_without_panicking() {
+        let _guard = HANDLE_TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         // Simulates the race the `Drop` doc comment describes: something else
         // closed the handle behind our wrapper's back before we dropped. The
         // second close fails inside `Drop` and must be swallowed silently —
