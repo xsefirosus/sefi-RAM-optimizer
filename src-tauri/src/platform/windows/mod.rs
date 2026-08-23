@@ -3,11 +3,12 @@
 //!
 //! This slice implements **[`SystemProvider::system_info`],
 //! [`SystemProvider::memory_snapshot`], [`SystemProvider::enumerate_processes`],
-//! and [`SystemProvider::process_detail`]**; the other three trait methods are
-//! documented stubs naming the task that owns them. Every call below goes
-//! through **documented Win32 APIs** — absolutely no `NtQuerySystemInformation`
-//! or other undocumented NT calls (spec Section 6), and no standby-list
-//! interaction anywhere.
+//! and [`SystemProvider::process_detail`]** plus (since P3-T2)
+//! [`SystemProvider::trim_working_set`] via the [`process`] submodule; the
+//! other two trait methods are documented stubs naming the task that owns
+//! them. Every call below goes through **documented Win32 APIs** — absolutely
+//! no `NtQuerySystemInformation` or other undocumented NT calls (spec
+//! Section 6), and no standby-list interaction anywhere.
 //!
 //! Data sources (all documented):
 //!
@@ -30,6 +31,7 @@
 //! | Paging-file usage % | PDH `Paging File(_Total)\% Usage` |
 //! | Page-fault rates | PDH `Memory\Page Faults/sec` + `Memory\Pages Input/sec` (two-collection deltas; first sample `None`) |
 //! | Handle open (least-privilege fallback) | `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` then `PROCESS_QUERY_INFORMATION` on `ACCESS_DENIED`; every handle wrapped in `SafeHandle` RAII |
+//! | Working-set trim (P3-T2) | `OpenProcess(PROCESS_QUERY_INFORMATION \| PROCESS_SET_QUOTA)` once at call time + `EmptyWorkingSet`, sizes via `GetProcessMemoryInfo` (see [`process`]) |
 //!
 //! Pagefile source choice, justified (plan allows "EnumPageFiles or psapi
 //! equivalent — your choice, justify"): `EnumPageFilesW` was **rejected**
@@ -102,6 +104,9 @@ use super::SystemProvider;
 
 mod pdh;
 use self::pdh::sample_memory_counters;
+
+mod process;
+pub(crate) use self::process::trim_working_set;
 
 mod risk;
 pub use self::risk::risk_signals;
@@ -659,11 +664,15 @@ impl SystemProvider for WindowsProvider {
         0
     }
 
-    /// STUB (temporary scaffolding): implemented by **plan P3-T2**
-    /// (working-set trim via EmptyWorkingSet).
+    /// Working-set trim primitive (plan P3-T2): implemented in
+    /// [`self::process`] (EmptyWorkingSet, handle opened once at call time).
+    /// Access-denied and process-gone are recorded in
+    /// [`TrimOutcome::error`](crate::platform::types::TrimOutcome::error)
+    /// as normal outcomes, never surfaced as failed calls.
     fn trim_working_set(&self, pid: u32) -> Result<TrimOutcome, ProviderError> {
-        let _ = pid;
-        Err(ProviderError::Unsupported)
+        // Delegation goes through the submodule re-export above, keeping
+        // process.rs the single home of trim logic.
+        trim_working_set(pid)
     }
 }
 
