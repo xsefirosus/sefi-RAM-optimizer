@@ -1,50 +1,41 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
 import "./App.css";
+import { Dashboard } from "./components/dashboard/Dashboard";
 
 function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
-
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
-  }
-
   return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
+    <div className="min-h-screen bg-[#0f0f10] text-zinc-100 selection:bg-sky-500/30">
+      {/* mica backdrop */}
+      <div
+        aria-hidden
+        className="pointer-events-none fixed inset-0 bg-[radial-gradient(1200px_500px_at_20%_-10%,rgba(96,165,250,0.08),transparent),radial-gradient(900px_400px_at_90%_0%,rgba(167,139,250,0.06),transparent)]"
+      />
+      <div className="pointer-events-none fixed inset-0 bg-gradient-to-b from-white/[0.04] via-transparent to-transparent" aria-hidden />
 
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
-      </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
+      <header className="sticky top-0 z-10 border-b border-white/10 bg-[#18181b]/70 backdrop-blur-xl supports-[backdrop-filter]:bg-[#18181b]/55">
+        <div className="mx-auto flex max-w-6xl items-center gap-3 px-6 py-3.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-500 text-[13px] font-bold tracking-tight text-white shadow-[0_2px_10px_rgba(14,165,233,0.35)]">
+            S
+          </div>
+          <div>
+            <h1 className="text-sm font-semibold tracking-tight">SefiRAM Optimizer</h1>
+            <p className="text-xs text-zinc-400">Live memory • Fluent</p>
+          </div>
+          <div className="ml-auto flex items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)]" aria-hidden />
+              Live
+            </span>
+          </div>
+        </div>
+      </header>
 
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
-    </main>
+      <main className="relative mx-auto max-w-6xl px-6 py-6">
+        <Dashboard />
+        <p className="mt-6 text-center text-xs text-zinc-500">
+          Values update via Tauri event stream — no polling. Unavailable metrics show —.
+        </p>
+      </main>
+    </div>
   );
 }
 
