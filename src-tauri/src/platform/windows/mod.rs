@@ -1,12 +1,14 @@
-//! Windows implementation of the [`crate::platform`] seam (plan task P1-T4).
+//! Windows implementation of the [`crate::platform`] seam
+//! (plan tasks P1-T4 and P1-T5).
 //!
-//! This slice implements **[`SystemProvider::system_info`] only**; the other
-//! six trait methods are documented stubs naming the task that owns them.
-//! Every call below goes through **documented Win32 APIs** — absolutely no
-//! `NtQuerySystemInformation` or other undocumented NT calls (spec Section 6),
-//! and no standby-list interaction anywhere.
+//! This slice implements **[`SystemProvider::system_info`] and
+//! [`SystemProvider::memory_snapshot`]**; the other five trait methods are
+//! documented stubs naming the task that owns them. Every call below goes
+//! through **documented Win32 APIs** — absolutely no `NtQuerySystemInformation`
+//! or other undocumented NT calls (spec Section 6), and no standby-list
+//! interaction anywhere.
 //!
-//! Data sources (all documented, plan P1-T4 list):
+//! Data sources (all documented):
 //!
 //! | Datum | Source |
 //! |---|---|
@@ -16,6 +18,8 @@
 //! | Total physical RAM | `GlobalMemoryStatusEx` → `ullTotalPhys` |
 //! | Pagefile config | Registry `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PagingFiles` (REG_MULTI_SZ) |
 //! | Elevation | `OpenProcessToken(GetCurrentProcess())` + `GetTokenInformation(TokenElevation)` |
+//! | Memory totals + commit charge/limit | `GlobalMemoryStatusEx` → `ullTotalPhys`, `ullAvailPhys`, `ullTotalPageFile`, `ullAvailPageFile` |
+//! | Kernel pools + system cache bytes | `GetPerformanceInfo` → `KernelPaged`, `KernelNonpaged`, `SystemCache`, each × `PageSize` from the same struct |
 //!
 //! Pagefile source choice, justified (plan allows "EnumPageFiles or psapi
 //! equivalent — your choice, justify"): `EnumPageFilesW` was **rejected**
@@ -53,6 +57,7 @@ use windows::Win32::Foundation::{
     ERROR_MORE_DATA, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, HANDLE, WIN32_ERROR,
 };
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+use windows::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
 use windows::Win32::System::Registry::{
     RegGetValueW, HKEY_LOCAL_MACHINE, REG_ROUTINE_FLAGS, RRF_RT_REG_DWORD, RRF_RT_REG_MULTI_SZ,
     RRF_RT_REG_SZ,
@@ -188,11 +193,125 @@ impl SystemProvider for WindowsProvider {
         })
     }
 
-    /// STUB (temporary scaffolding, allowed by plan P1-T4): implemented by
-    /// **plan P1-T5** (memory snapshot via GlobalMemoryStatusEx +
-    /// GetPerformanceInfo; PDH counters land in P2-T2).
+    /// One system-wide memory sample (plan task P1-T5).
+    ///
+    /// Documented sources only — see the module docs table. Derived
+    /// identities (the same ones Task Manager displays):
+    ///
+    /// * `used = total − available` (`ullTotalPhys − ullAvailPhys`).
+    /// * `commit charge = commit limit − commit headroom`
+    ///   (`ullTotalPageFile − ullAvailPageFile`; `ullAvailPageFile` is
+    ///   documented as uncommitted headroom).
+    /// * `commit % = charge / limit`, `None` at a zero limit.
+    ///
+    /// Deliberately `None`, never faked: free/zeroed list bytes (no
+    /// documented API separates them from standby; needs forbidden
+    /// undocumented `NtQuerySystemInformation`), Active/Standby/Modified/
+    /// Zeroed, page-fault rates and paging-file usage % (rate/list counters
+    /// land with PDH in plan P2-T2).
     fn memory_snapshot(&self) -> Result<MemorySnapshot, ProviderError> {
-        Err(ProviderError::Unsupported)
+        // dwLength must be initialized before the call (documented
+        // requirement of MEMORYSTATUSEX).
+        let mut status = MEMORYSTATUSEX {
+            dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+            dwMemoryLoad: 0,
+            ullTotalPhys: 0,
+            ullAvailPhys: 0,
+            ullTotalPageFile: 0,
+            ullAvailPageFile: 0,
+            ullTotalVirtual: 0,
+            ullAvailVirtual: 0,
+            ullAvailExtendedVirtual: 0,
+        };
+        unsafe { GlobalMemoryStatusEx(&mut status) }.map_err(map_hresult)?;
+
+        // sefi: ceiling — `dwMemoryLoad` (percent in use) is read-capable
+        // but deliberately unsurfaced: the frozen P1-T1 `MemorySnapshot`
+        // carries no such field, and inventing one would desync the TS
+        // mirror contract. Upgrade path: add `memory_load_percent:
+        // Option<f64>` to types.rs AND src/lib/types.ts in one contract
+        // change.
+
+        // Trust-boundary sanity: the OS documents avail ≤ total for both
+        // pairs; checked math turns a hypothetical violation into a
+        // ProviderError instead of an overflow panic (spec Section 7).
+        let impossible_data = || ProviderError::Os(ERROR_INVALID_DATA.0);
+        let total = status.ullTotalPhys;
+        let used = total
+            .checked_sub(status.ullAvailPhys)
+            .ok_or_else(impossible_data)?;
+        let available = status.ullAvailPhys;
+
+        let commit_limit = status.ullTotalPageFile;
+        let commit_usage = commit_limit
+            .checked_sub(status.ullAvailPageFile)
+            .ok_or_else(impossible_data)?;
+        let commit_percentage = if commit_limit > 0 {
+            Some(commit_usage as f64 * 100.0 / commit_limit as f64)
+        } else {
+            None // zero-limit host renders an em dash; 0/0 is not 0.0
+        };
+
+        // PSAPI counters come in PAGES, not bytes (plan risk note): every
+        // figure below multiplies by PageSize taken from this very struct,
+        // never a hardcoded 4096.
+        let mut perf = PERFORMANCE_INFORMATION {
+            cb: size_of::<PERFORMANCE_INFORMATION>() as u32,
+            CommitTotal: 0,
+            CommitLimit: 0,
+            CommitPeak: 0,
+            PhysicalTotal: 0,
+            PhysicalAvailable: 0,
+            SystemCache: 0,
+            KernelTotal: 0,
+            KernelPaged: 0,
+            KernelNonpaged: 0,
+            PageSize: 0,
+            HandleCount: 0,
+            ProcessCount: 0,
+            ThreadCount: 0,
+        };
+        // cb must carry the struct size before the call (documented
+        // requirement of PERFORMANCE_INFORMATION).
+        unsafe { GetPerformanceInfo(&mut perf, perf.cb) }.map_err(map_hresult)?;
+        if perf.PageSize == 0 {
+            return Err(impossible_data());
+        }
+
+        // Pages → bytes without panic or wrap; overflow here would mean
+        // structurally corrupt OS data, so it maps to ProviderError.
+        let page_size = perf.PageSize;
+        let pages_to_bytes = |pages: usize| -> Result<u64, ProviderError> {
+            u64::try_from(pages)
+                .ok()
+                .and_then(|pages| pages.checked_mul(page_size as u64))
+                .ok_or_else(impossible_data)
+        };
+        let paged_pool_bytes = Some(pages_to_bytes(perf.KernelPaged)?);
+        let nonpaged_pool_bytes = Some(pages_to_bytes(perf.KernelNonpaged)?);
+        let system_cache_bytes = Some(pages_to_bytes(perf.SystemCache)?);
+
+        Ok(MemorySnapshot {
+            total_physical_bytes: total,
+            used_physical_bytes: used,
+            available_physical_bytes: available,
+            free_physical_bytes: None, // documented-API ceiling, see type docs
+            active_bytes: None,        // list data lands with PDH, P2-T2
+            standby_bytes: None,       // P2-T2 (PDH)
+            modified_bytes: None,      // P2-T2 (PDH)
+            zeroed_bytes: None,        // P2-T2 (PDH)
+            commit_usage_bytes: commit_usage,
+            commit_limit_bytes: commit_limit,
+            commit_percentage,
+            pagefile_usage_percentage: None, // rate counter, PDH, P2-T2
+            paged_pool_bytes,
+            nonpaged_pool_bytes,
+            system_cache_bytes,
+            // Rate counters need a PDH query interval; one snapshot cannot
+            // honestly produce a per-second number. Both land in P2-T2.
+            page_faults_per_sec: None,
+            hard_page_faults_per_sec: None,
+        })
     }
 
     /// STUB (temporary scaffolding): implemented by **plan P1-T6**

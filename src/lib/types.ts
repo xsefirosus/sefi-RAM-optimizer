@@ -46,14 +46,20 @@ export interface MemorySnapshot {
   totalPhysicalBytes: number;
   usedPhysicalBytes: number;
   availablePhysicalBytes: number;
-  freePhysicalBytes: number;
+  /** null = no documented source (needs forbidden undocumented APIs). */
+  freePhysicalBytes: number | null;
+  /** null = PDH in P2-T2, no documented source yet. */
   activeBytes: number | null;
+  /** null = PDH in P2-T2. */
   standbyBytes: number | null;
+  /** null = PDH in P2-T2. */
   modifiedBytes: number | null;
+  /** null = PDH in P2-T2. */
   zeroedBytes: number | null;
   commitUsageBytes: number;
   commitLimitBytes: number;
-  commitPercentage: number;
+  /** null when the commit limit is zero (ratio undefined, never faked). */
+  commitPercentage: number | null;
   pagefileUsagePercentage: number | null;
   pagedPoolBytes: number | null;
   nonpagedPoolBytes: number | null;

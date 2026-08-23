@@ -69,8 +69,14 @@ pub struct MemorySnapshot {
     /// Physical bytes currently available to processes (free + standby).
     pub available_physical_bytes: u64,
     /// Physical bytes on the free/zeroed lists only (strictly ≤ available).
-    pub free_physical_bytes: u64,
-    /// Active (in-use by processes/kernel) bytes; no documented source yet.
+    ///
+    /// `None` by design (P1-T5): no documented Win32 API separates the
+    /// free/zeroed lists from standby — RAMMap-grade list data requires
+    /// `NtQuerySystemInformation(SystemMemoryListInformation)`, which is
+    /// undocumented and forbidden (spec Section 6). An honest em dash beats
+    /// a fake number.
+    pub free_physical_bytes: Option<u64>,
+    /// Active (in-use by processes/kernel) bytes; no documented source yet, PDH in P2-T2, `None` until then.
     pub active_bytes: Option<u64>,
     /// Standby cache bytes; populated from PDH in P2-T2, `None` until then.
     pub standby_bytes: Option<u64>,
@@ -83,7 +89,10 @@ pub struct MemorySnapshot {
     /// Commit limit in bytes (RAM + all pagefiles).
     pub commit_limit_bytes: u64,
     /// Commit usage / commit limit, percent with fraction (0.0–100.0+).
-    pub commit_percentage: f64,
+    ///
+    /// `None` when the commit limit is zero (degenerate host state): the
+    /// ratio is undefined there and must not be fabricated as `0.0`.
+    pub commit_percentage: Option<f64>,
     /// Paging File `% Usage` counter; PDH in P2-T2, `None` until then.
     pub pagefile_usage_percentage: Option<f64>,
     /// Kernel paged pool bytes (`GetPerformanceInfo`).
@@ -184,14 +193,14 @@ mod tests {
             total_physical_bytes: 17_179_869_184,
             used_physical_bytes: 8_589_934_592,
             available_physical_bytes: 8_589_934_592,
-            free_physical_bytes: 1_073_741_824,
+            free_physical_bytes: None,
             active_bytes: None,
             standby_bytes: None,
             modified_bytes: None,
             zeroed_bytes: None,
             commit_usage_bytes: 12_884_901_888,
             commit_limit_bytes: 25_769_803_776,
-            commit_percentage: 50.0,
+            commit_percentage: Some(50.0),
             pagefile_usage_percentage: None,
             paged_pool_bytes: Some(1_048_576),
             nonpaged_pool_bytes: Some(524_288),
@@ -202,6 +211,7 @@ mod tests {
         let json = serde_json::to_string(&snap)?;
         assert!(json.contains("\"totalPhysicalBytes\":"));
         assert!(json.contains("\"commitPercentage\":50.0"));
+        assert!(json.contains("\"freePhysicalBytes\":null"));
         assert!(json.contains("\"standbyBytes\":null"));
         assert!(json.contains("\"hardPageFaultsPerSec\":null"));
         Ok(())
