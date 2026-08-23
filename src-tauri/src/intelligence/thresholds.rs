@@ -574,6 +574,94 @@ pub const CANDIDATE_FRESH_BONUS: f64 = 1.05;
 /// pressure improves one level, usually after 1–3 trims).
 pub const CANDIDATE_MAX_CANDIDATES: usize = 10;
 
+// ── Candidate ranking — component normalization ──────────────────────────────
+///
+/// `candidates::score_candidate` (P4-T2) maps each raw signal onto a 0.0–1.0
+/// component before applying the `CANDIDATE_WEIGHT_*` sum, so every factor
+/// competes on the same scale and the weighted base stays in [0, 1]. The
+/// ceilings below are where each component **saturates**: past them, more of
+/// the signal stops mattering, which keeps one extreme hog from making every
+/// other candidate's size term irrelevant. Between floor and ceiling the
+/// mapping is linear — trim recovery is proportional to bytes released, so
+/// proportional credit is the honest shape.
+
+/// Working-set component saturates at this many bytes (1 GiB).
+///
+/// Rationale: a GiB-class resident set is already a "large background app" by
+/// the spec Section 12 example's standard; a 1.5 GiB and a 4 GiB hog are
+/// equally prime targets, while between [`CANDIDATE_MIN_WORKING_SET_BYTES`]
+/// (50 MB floor, rankable-at-all) and here credit grows linearly with what a
+/// trim could actually release.
+pub const CANDIDATE_NORM_WORKING_SET_BYTES: u64 = BYTES_PER_GB;
+
+/// Idle-duration component saturates at this many seconds (10 min).
+///
+/// Rationale: past ten demonstrated-idle minutes, one background app is as
+/// safe a trim target as another — the marginal safety of "idle for 3 hours"
+/// over "idle for 15 minutes" does not change the trim decision, and
+/// saturating stops permanently-idle system tray apps from pinning the top of
+/// the axis regardless of size. Below it, credit scales linearly from the
+/// 30 s demonstration minimum ([`CANDIDATE_MIN_IDLE_SECS`]).
+///
+/// [`CANDIDATE_MIN_IDLE_SECS`]: crate::intelligence::thresholds::CANDIDATE_MIN_IDLE_SECS
+pub const CANDIDATE_NORM_IDLE_SECS: u64 = 600;
+
+// ── Candidate ranking — risk-grade contribution ──────────────────────────────
+///
+/// Spec Section 12: "SAFE > LOW_RISK; nothing above MODERATE_RISK is
+/// eligible." Eligibility is a hard pre-score filter in `candidates`
+/// (Protected/HighRisk/Unknown never reach the weighted sum); among the three
+/// eligible grades these are the component values.
+
+/// Risk component for [`RiskLevel::Safe`](crate::intelligence::risk::RiskLevel::Safe).
+///
+/// Rationale: full credit — affirmatively proven safe tops the axis.
+pub const CANDIDATE_RISK_SCORE_SAFE: f64 = 1.0;
+
+/// Risk component for [`RiskLevel::LowRisk`](crate::intelligence::risk::RiskLevel::LowRisk)
+/// — the grade ordinary inspected apps receive today.
+///
+/// Rationale: one quarter-step below Safe. At the 20% risk weight the whole
+/// Safe↔Low gap moves the base score by 5%, enough to break near-ties toward
+/// safer processes without ever outweighing size + idle (55% combined).
+pub const CANDIDATE_RISK_SCORE_LOW: f64 = 0.75;
+
+/// Risk component for [`RiskLevel::ModerateRisk`](crate::intelligence::risk::RiskLevel::ModerateRisk)
+/// — the lowest eligible grade (nothing above it is eligible, spec Section 12).
+///
+/// Rationale: half credit. A Moderate process must beat a Low one on
+/// size/idle substance to outrank it, but stays rankable so the gate — not
+/// the ranker — makes the final call.
+pub const CANDIDATE_RISK_SCORE_MODERATE: f64 = 0.50;
+
+// ── Candidate ranking — adjustments ──────────────────────────────────────────
+
+/// Growth-trend component credited when no growth measurement exists.
+///
+/// Rationale: sits at the exact midpoint between measured-flat (1.0 — best
+/// trim target) and measured-at-[`GROWTH_HIGH_RATE_MB_PER_MIN`] (0.0 — worst).
+/// Unmeasured is honest ignorance, not innocence: it must not out-rank
+/// known-flat, nor be punished like known-growing.
+///
+/// [`GROWTH_HIGH_RATE_MB_PER_MIN`]: crate::intelligence::thresholds::GROWTH_HIGH_RATE_MB_PER_MIN
+pub const CANDIDATE_GROWTH_UNMEASURED_NEUTRAL: f64 = 0.5;
+
+/// Score multiplier for a process the user explicitly opted in on
+/// (`ExclusionMode::AlwaysWhenIdle`) **while it demonstrates the minimum
+/// idle duration**.
+///
+/// Rationale: the mode's own contract is "optimize when idle", so among
+/// otherwise-equal candidates the user's expressed preference breaks the tie.
+/// Kept at the same gentle 5% magnitude as [`CANDIDATE_FRESH_BONUS`] — a
+/// nudge that can flip ties, never substance (a 2× larger clean candidate
+/// still wins on size alone). Fires only when the row currently demonstrates
+/// [`CANDIDATE_MIN_IDLE_SECS`] of idle; a busy opted-in process has not met
+/// its own condition.
+///
+/// [`CANDIDATE_FRESH_BONUS`]: crate::intelligence::thresholds::CANDIDATE_FRESH_BONUS
+/// [`CANDIDATE_MIN_IDLE_SECS`]: crate::intelligence::thresholds::CANDIDATE_MIN_IDLE_SECS
+pub const CANDIDATE_PREF_BOOST_ALWAYS_WHEN_IDLE: f64 = 1.05;
+
 // ── Before/After analyzer ─────────────────────────────────────────────────────
 ///
 /// Spec Section 11: the honest trimming story. Measure at T+0, T+10s, T+30s;
@@ -1011,6 +1099,30 @@ mod tests {
             CANDIDATE_MAX_CPU_PERCENT_IDLE,
             PROCESS_IDLE_CPU_THRESHOLD_PERCENT
         );
+    }
+
+    #[test]
+    fn candidate_normalization_and_grade_constants_are_sane() {
+        // Normalization ceilings sit above the rankability floors so there is
+        // a real linear region between "rankable at all" and "saturated".
+        assert!(CANDIDATE_NORM_WORKING_SET_BYTES > CANDIDATE_MIN_WORKING_SET_BYTES);
+        assert!(CANDIDATE_NORM_IDLE_SECS >= CANDIDATE_MIN_IDLE_SECS);
+        // Risk-grade ladder: strictly decreasing from full credit, Moderate
+        // stays above zero (it is eligible, spec Section 12).
+        assert_eq!(CANDIDATE_RISK_SCORE_SAFE, 1.0);
+        assert!(CANDIDATE_RISK_SCORE_SAFE > CANDIDATE_RISK_SCORE_LOW);
+        assert!(CANDIDATE_RISK_SCORE_LOW > CANDIDATE_RISK_SCORE_MODERATE);
+        assert!(CANDIDATE_RISK_SCORE_MODERATE > 0.0);
+        // Neutral growth sits between measured-flat (1.0) and measured-fast
+        // (0.0) — exactly the midpoint by construction intent.
+        assert!((0.0..=1.0).contains(&CANDIDATE_GROWTH_UNMEASURED_NEUTRAL));
+        assert!(
+            approx_eq(CANDIDATE_GROWTH_UNMEASURED_NEUTRAL, 0.5, 1e-9),
+            "neutral must be the midpoint of the growth axis"
+        );
+        // Preference boost: a tie-breaker, never substance.
+        assert!(CANDIDATE_PREF_BOOST_ALWAYS_WHEN_IDLE >= 1.0);
+        assert!(CANDIDATE_PREF_BOOST_ALWAYS_WHEN_IDLE < 1.2);
     }
 
     #[test]
