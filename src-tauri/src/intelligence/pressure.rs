@@ -175,6 +175,42 @@ pub fn classify(inputs: &PressureInputs) -> PressureLevel {
     axes.into_iter().flatten().max().unwrap_or_default()
 }
 
+/// Build [`PressureInputs`] from one plain-data memory snapshot.
+///
+/// The ONE shared mapping used by every layer that classifies pressure from a
+/// snapshot — the sampler's history feed (P2-T7) and the optimization result
+/// screen (P3-T6) — so the dashboard tile and the before/after report can
+/// never disagree about a level. Encodes the documented honesty rules:
+///
+/// * available MiB is integer-divided (band edges are whole MiB);
+/// * a zero commit limit makes the ratio undefined → non-finite sentinel,
+///   which [`classify`] reads as "no evidence on this axis" (never 0.0);
+/// * working-set pressure uses the documented `used / total` proxy until
+///   per-process aggregation lands (same NaN sentinel at a zero total);
+/// * both paging-rate axes stay `None` — no sustained rolling window exists
+///   at single-snapshot granularity, and absence must never read as zero.
+pub fn inputs_from_snapshot(snapshot: &crate::platform::types::MemorySnapshot) -> PressureInputs {
+    const BYTES_PER_MIB: u64 = 1024 * 1024;
+    let available_mb = snapshot.available_physical_bytes / BYTES_PER_MIB;
+    let commit_ratio = if snapshot.commit_limit_bytes == 0 {
+        f64::NAN
+    } else {
+        snapshot.commit_usage_bytes as f64 / snapshot.commit_limit_bytes as f64
+    };
+    let working_set_pressure = if snapshot.total_physical_bytes == 0 {
+        f64::NAN
+    } else {
+        snapshot.used_physical_bytes as f64 / snapshot.total_physical_bytes as f64
+    };
+    PressureInputs {
+        available_mb,
+        commit_ratio,
+        sustained_pages_in_per_sec: None,
+        hard_faults_per_sec: None,
+        working_set_pressure,
+    }
+}
+
 /// Band the available-MiB axis. Upper bounds inclusive: exactly
 /// [`PRESSURE_AVAILABLE_MB_CRITICAL`] MiB is `Critical`, exactly
 /// [`PRESSURE_AVAILABLE_MB_LOW`] MiB is `Low`.

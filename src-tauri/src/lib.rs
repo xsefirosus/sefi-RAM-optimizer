@@ -10,8 +10,15 @@ use std::sync::Arc;
 
 use tauri::Manager;
 
+use crate::clock::{Clock, SystemClock, ThreadSleeper};
 use crate::monitor::history::HistoryStore;
 use crate::monitor::sampler::{Sampler, SamplerConfig};
+use crate::optimize::analyzer::{BeforeAfterAnalyzer, JsonFileRevertHistory};
+use crate::optimize::cooldown::{GlobalCooldown, JsonFileCooldownTracker};
+use crate::optimize::manual::{AnalyzerFactory, ManualRunner};
+use crate::optimize::risk_source::CollectorRiskSource;
+use crate::optimize::safety::SafetyManager;
+use crate::persistence::exclusions::ExclusionStore;
 use crate::platform::SystemProvider;
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
@@ -24,7 +31,11 @@ fn greet(name: &str) -> String {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet, commands::history_range])
+        .invoke_handler(tauri::generate_handler![
+            greet,
+            commands::history_range,
+            commands::optimize_manual
+        ])
         .setup(|app| {
             // Single SystemProvider behind the trait seam — real on Windows,
             // mock fallback elsewhere (keeps `cargo test` green off-Windows).
@@ -37,10 +48,9 @@ pub fn run() {
                 Arc::new(mock)
             };
 
-            // Three-tier history under the OS app-data dir (plan P2-T7).
-            // A failure to open is a startup failure on purpose: an
-            // unwritable data dir means every persistence feature would be a
-            // silent lie.
+            // App data dir + the three JSON stores of the optimization layer.
+            // Failures to open are startup failures on purpose: an unwritable
+            // data dir means every persistence feature would be a silent lie.
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
             let history = Arc::new(HistoryStore::open(data_dir.join("history.sqlite")).map_err(
@@ -49,6 +59,54 @@ pub fn run() {
             // Managed as Arc so the sampler thread can hold a clone while the
             // command layer reaches it via State<Arc<HistoryStore>>.
             app.manage(Arc::clone(&history));
+
+            let exclusions = Arc::new(
+                ExclusionStore::open(data_dir.join("exclusions.json"))
+                    .map_err(|err| format!("failed to open exclusion store: {err}"))?,
+            );
+            let revert_history = Arc::new(
+                JsonFileRevertHistory::open(data_dir.join("revert-history.json"))
+                    .map_err(|err| format!("failed to open revert history: {err}"))?,
+            );
+            let cooldowns = Arc::new(
+                JsonFileCooldownTracker::open(
+                    data_dir.join("cooldowns.json"),
+                    SystemClock.now_millis(),
+                )
+                .map_err(|err| format!("failed to open cooldown store: {err}"))?,
+            );
+
+            // The ONE gate, wired with real evidence sources. Analyzer and
+            // gate share one revert store by construction (analyzer.revert_history()).
+            let safety = Arc::new(SafetyManager::new(
+                Arc::new(CollectorRiskSource),
+                Arc::clone(&cooldowns) as Arc<dyn optimize::CooldownTracker>,
+                Arc::clone(&exclusions) as Arc<dyn optimize::ExclusionSet>,
+                revert_history.clone(),
+            ));
+
+            // One fresh analyzer per measured trim; production measures in
+            // real time against the same provider the sampler polls.
+            let factory: AnalyzerFactory = {
+                let provider = Arc::clone(&provider);
+                let reverts = Arc::clone(&revert_history);
+                Arc::new(move || {
+                    BeforeAfterAnalyzer::new(
+                        Arc::clone(&provider),
+                        reverts.clone(),
+                        Arc::new(SystemClock),
+                        Arc::new(ThreadSleeper),
+                    )
+                })
+            };
+            let manual_runner = Arc::new(ManualRunner::new(
+                Arc::clone(&provider),
+                safety,
+                factory,
+                cooldowns,
+                Arc::new(GlobalCooldown::new()),
+            ));
+            app.manage(manual_runner);
 
             let config = SamplerConfig::default();
             let handle = Sampler::spawn(

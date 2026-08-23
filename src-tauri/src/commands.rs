@@ -1,19 +1,23 @@
-//! Tauri command layer for the history chart (plan P2-T7).
+//! Tauri command layer for the history chart (plan P2-T7) and the manual
+//! optimize action (plan P3-T6).
 //!
-//! A thin, read-only bridge from the frontend into the three-tier
-//! [`HistoryStore`] managed state. The wire shape is deliberately minimal —
-//! exactly what the uPlot series need (window **mean** per metric, in bytes,
-//! epoch-ms timestamps) — and camelCase to mirror `src/lib/history.ts` 1:1.
+//! Thin bridges from the frontend into managed state. Wire shapes are
+//! deliberately minimal and camelCase to mirror their TS mirrors 1:1.
 //!
 //! Errors cross the seam as plain strings (`Result<_, String>`); the frontend
-//! renders them via a `role="alert"` line and never guesses.
+//! renders them via a `role="alert"` line and never guesses. Cooldown-busy is
+//! NOT an error: it crosses as a structured value (`ManualRunOutcome::Busy`)
+//! because a running cooldown is normal system status (spec Section 12).
 
 use std::sync::Arc;
 
 use serde::Serialize;
 use tauri::State;
 
+use crate::clock::{Clock, SystemClock};
 use crate::monitor::history::HistoryStore;
+use crate::optimize::{ManualRunOutcome, ManualRunner};
+use crate::platform::SystemProvider;
 
 /// One chart-ready history point. Values are the window mean in bytes
 /// (Tier-1 raw samples carry `mean == min == max`, so the live 5-minute view
@@ -68,6 +72,55 @@ pub fn history_range(
     history: State<'_, Arc<HistoryStore>>,
 ) -> Result<HistoryRangeWire, String> {
     history_range_wire(&history, range_secs)
+}
+
+// ── Manual optimize (plan P3-T6) ─────────────────────────────────────────────
+
+/// Pure core of `optimize_manual` so the seam is unit-testable without a
+/// Tauri runtime. Builds the run context from live system readings (the same
+/// provider the sampler uses), then delegates to [`ManualRunner::run`].
+///
+/// Only wholesale failures (unreadable memory snapshot) become `Err`;
+/// cooldown-busy and per-process outcomes cross as structured values.
+pub fn optimize_manual_wire(
+    runner: &ManualRunner,
+    foreground_pid: Option<u32>,
+    user_idle_millis: u64,
+    now_millis: u64,
+    pids: Option<Vec<u32>>,
+) -> Result<ManualRunOutcome, String> {
+    let ctx = crate::optimize::safety::OptimizeContext::from_thresholds(
+        now_millis,
+        foreground_pid,
+        user_idle_millis,
+    );
+    runner.run(pids, &ctx).map_err(|err| err.to_string())
+}
+
+/// `optimize_manual(pids?)` — one user-initiated optimization pass.
+///
+/// Runs on a blocking thread: a full pass includes the analyzer's T+30 s
+/// measurement window, which must never occupy an async worker for its
+/// duration. The frontend shows progress while this resolves.
+#[tauri::command]
+pub async fn optimize_manual(
+    pids: Option<Vec<u32>>,
+    runner: State<'_, Arc<ManualRunner>>,
+    provider: State<'_, Arc<dyn SystemProvider>>,
+) -> Result<ManualRunOutcome, String> {
+    let runner = Arc::clone(&runner);
+    let provider = Arc::clone(&provider);
+    tauri::async_runtime::spawn_blocking(move || {
+        optimize_manual_wire(
+            &runner,
+            provider.foreground_pid(),
+            provider.user_idle_millis(),
+            SystemClock.now_millis(),
+            pids,
+        )
+    })
+    .await
+    .map_err(|err| format!("optimization task failed to complete: {err}"))?
 }
 
 #[cfg(test)]
@@ -180,5 +233,129 @@ mod tests {
         let wire = history_range_wire(&store, 86_400).expect("range");
         assert_eq!(wire.range_secs, 86_400);
         assert!(wire.points.is_empty());
+    }
+
+    // ── optimize_manual seam (P3-T6) ─────────────────────────────────────────
+
+    use crate::clock::{ManualClock, StepSleeper};
+    use crate::optimize::analyzer::{
+        BeforeAfterAnalyzer, InMemoryRevertHistory, RevertHistoryStore,
+    };
+    use crate::optimize::cooldown::{GlobalCooldown, JsonFileCooldownTracker};
+    use crate::optimize::safety::{ExclusionSet, RiskSource, SafetyManager};
+    use crate::optimize::{AnalyzerFactory, ManualRunner};
+    use crate::platform::mock::{MockProvider, RawFixture};
+    use crate::platform::types::ProcessSnapshot;
+
+    const SEAM_NOW: u64 = 1_700_001_000_000;
+
+    struct NoExclusions;
+
+    impl ExclusionSet for NoExclusions {
+        fn matches(&self, _path: &str) -> Option<crate::optimize::safety::ExclusionMode> {
+            None
+        }
+    }
+
+    /// Everything-LowRisk source: this seam test pins the WIRE, not the gate
+    /// (gate coverage lives in optimize::manual / safety tests).
+    struct PermissiveRisk;
+
+    impl RiskSource for PermissiveRisk {
+        fn classify(&self, _snapshot: &ProcessSnapshot) -> crate::intelligence::risk::RiskLevel {
+            crate::intelligence::risk::RiskLevel::LowRisk
+        }
+    }
+
+    fn seam_runner(provider: Arc<dyn SystemProvider>) -> (Arc<ManualRunner>, Arc<GlobalCooldown>) {
+        let cooldowns = Arc::new(
+            JsonFileCooldownTracker::open(
+                std::env::temp_dir().join(format!(
+                    "sefiram_cmd_seam_{}_{}.json",
+                    std::process::id(),
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.subsec_nanos())
+                        .unwrap_or(0)
+                )),
+                SEAM_NOW,
+            )
+            .expect("cooldown store"),
+        );
+        let reverts = Arc::new(InMemoryRevertHistory::new());
+        let clock = Arc::new(ManualClock::new(SEAM_NOW));
+        let safety = SafetyManager::new(
+            Arc::new(PermissiveRisk),
+            Arc::clone(&cooldowns) as Arc<dyn crate::optimize::safety::CooldownTracker>,
+            Arc::new(NoExclusions),
+            reverts.clone() as Arc<dyn RevertHistoryStore>,
+        );
+        let sleeper = Arc::new(StepSleeper::new(Arc::clone(&clock)));
+        let factory: AnalyzerFactory = {
+            let provider = Arc::clone(&provider);
+            let reverts: Arc<dyn RevertHistoryStore> = reverts;
+            let clock_dyn: Arc<dyn crate::clock::Clock> = clock;
+            let sleeper: Arc<dyn crate::clock::Sleeper> = sleeper;
+            Arc::new(move || {
+                BeforeAfterAnalyzer::new(
+                    Arc::clone(&provider),
+                    Arc::clone(&reverts),
+                    Arc::clone(&clock_dyn),
+                    Arc::clone(&sleeper),
+                )
+            })
+        };
+        let global = Arc::new(GlobalCooldown::new());
+        let runner = Arc::new(ManualRunner::new(
+            provider,
+            Arc::new(safety),
+            factory,
+            cooldowns,
+            Arc::clone(&global),
+        ));
+        (runner, global)
+    }
+
+    /// The wire seam passes a completed run through untouched and keeps
+    /// cooldown-busy as a structured Ok value — never an Err string.
+    #[test]
+    fn optimize_manual_wire_passes_reports_and_busy_values() {
+        // Empty machine (fixture with its process list cleared): the run
+        // completes with an honest empty report.
+        let mut raw: RawFixture =
+            serde_json::from_str(MockProvider::fixture_json("normal_16gb").expect("embedded"))
+                .expect("fixture parses");
+        raw.processes.clear();
+        let empty = MockProvider::from_raw(raw);
+        let (runner, _global) = seam_runner(Arc::new(empty));
+        let outcome = optimize_manual_wire(&runner, None, u64::MAX, SEAM_NOW, None)
+            .expect("run is not an error");
+        match outcome {
+            ManualRunOutcome::Complete { report } => {
+                assert_eq!(report.optimized_count, 0);
+                assert_eq!(report.honest_outcome, "minimal");
+            }
+            other => panic!("expected Complete, got {other:?}"),
+        }
+
+        // Claim + end a run on the shared gate, then ask again THROUGH THE
+        // WIRE function: busy must surface as a value, not an Err string.
+        let mut raw: RawFixture =
+            serde_json::from_str(MockProvider::fixture_json("normal_16gb").expect("embedded"))
+                .expect("fixture parses");
+        raw.processes.clear();
+        let (runner, global) = seam_runner(Arc::new(MockProvider::from_raw(raw)));
+        global.begin_run(SEAM_NOW).expect("claim");
+        global.end_run(SEAM_NOW);
+        match optimize_manual_wire(&runner, None, u64::MAX, SEAM_NOW + 1_000, None) {
+            Ok(ManualRunOutcome::Busy {
+                reason,
+                retry_after_secs,
+            }) => {
+                assert_eq!(reason, "GLOBAL_COOLDOWN");
+                assert_eq!(retry_after_secs, 599);
+            }
+            other => panic!("expected structured Busy, got {other:?}"),
+        }
     }
 }

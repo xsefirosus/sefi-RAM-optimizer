@@ -20,7 +20,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::intelligence::pressure::{classify, PressureInputs};
+use crate::intelligence::pressure::{self, classify};
 use crate::monitor::history::HistorySample;
 use crate::monitor::history::HistoryStore;
 use crate::platform::types::MemorySnapshot;
@@ -220,40 +220,18 @@ fn epoch_ms_now() -> u64 {
 
 /// Map a memory snapshot onto a history sample (pure, unit-tested).
 ///
-/// Pressure is classified per spec Section 8 over the axes that are honestly
-/// known at this point: absolute available MiB, the commit ratio, and — until
-/// per-process aggregation lands — the documented `used / total` working-set
-/// proxy from [`PressureInputs`]'s contract. The two paging-rate axes stay
-/// `None`: the sustained rolling window does not exist in this layer yet, and
-/// absence must never be read as zero.
+/// Pressure classification comes from the ONE shared mapping
+/// ([`pressure::inputs_from_snapshot`], P3-T6) so this feed and the
+/// optimization result screen can never disagree about a level.
 fn history_sample_from_snapshot(snapshot: &MemorySnapshot, ts_ms: u64) -> HistorySample {
-    const BYTES_PER_MIB: u64 = 1024 * 1024;
-    let available_mb = snapshot.available_physical_bytes / BYTES_PER_MIB;
-    // A zero commit limit makes the ratio undefined; a non-finite sentinel is
-    // exactly how `classify` encodes "no evidence on this axis".
-    let commit_ratio = if snapshot.commit_limit_bytes == 0 {
-        f64::NAN
-    } else {
-        snapshot.commit_usage_bytes as f64 / snapshot.commit_limit_bytes as f64
-    };
-    let working_set_pressure = if snapshot.total_physical_bytes == 0 {
-        f64::NAN
-    } else {
-        snapshot.used_physical_bytes as f64 / snapshot.total_physical_bytes as f64
-    };
+    let inputs = pressure::inputs_from_snapshot(snapshot);
     HistorySample {
         ts_ms,
         used_physical_bytes: snapshot.used_physical_bytes,
         available_physical_bytes: snapshot.available_physical_bytes,
         commit_usage_bytes: snapshot.commit_usage_bytes,
         pagefile_usage_percentage: snapshot.pagefile_usage_percentage,
-        pressure: classify(&PressureInputs {
-            available_mb,
-            commit_ratio,
-            sustained_pages_in_per_sec: None,
-            hard_faults_per_sec: None,
-            working_set_pressure,
-        }),
+        pressure: classify(&inputs),
         // Per-process attribution joins the memory and process tiers later
         // (top-5 rule); empty means "no attribution recorded", never a guess.
         top_processes: Vec::new(),
