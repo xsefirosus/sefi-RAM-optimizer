@@ -85,6 +85,11 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
+use parking_lot::Mutex;
+use std::time::Instant;
+
+use crate::monitor::cpu::CpuTracker;
+
 use super::error::ProviderError;
 use super::handle::SafeHandle;
 use super::types::{
@@ -100,16 +105,73 @@ const REG_MAX_BUFFER_BYTES: u32 = 16 * 1024;
 
 /// Windows provider behind the [`SystemProvider`] seam.
 ///
-/// Stateless: every method gathers fresh data from the OS. Cheap to share
-/// (`Send + Sync` via the trait's supertraits).
-#[derive(Debug, Default)]
-pub struct WindowsProvider;
+/// Holds a [`CpuTracker`] for delta-based CPU computation (spec Section 7).
+/// Every method gathers fresh data from the OS; the tracker is interior-
+/// mutable via `Mutex` so `&self` (trait) stays `Send + Sync`.
+#[derive(Debug)]
+pub struct WindowsProvider {
+    cpu_tracker: Mutex<CpuTracker>,
+}
+
+impl Default for WindowsProvider {
+    fn default() -> Self {
+        Self {
+            cpu_tracker: Mutex::new(CpuTracker::new()),
+        }
+    }
+}
 
 impl WindowsProvider {
     /// Creates a provider instance.
     pub fn new() -> Self {
-        Self
+        Self::default()
     }
+}
+
+/// Logical core count via `GetNativeSystemInfo` (spec Section 7 denominator).
+fn logical_core_count() -> u32 {
+    let mut info = SYSTEM_INFO::default();
+    unsafe { GetNativeSystemInfo(&mut info) };
+    info.dwNumberOfProcessors
+}
+
+/// Query `GetProcessTimes` once and return `(start_time_ms, kernel_100ns, user_100ns)`.
+///
+/// All three are `None` when the call fails (honest `—`). Kernel/user are
+/// 100-ns intervals as returned by `FILETIME`.
+fn query_process_times(handle: &SafeHandle) -> (Option<u64>, Option<u64>, Option<u64>) {
+    let mut creation = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let mut exit = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let mut kernel = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let mut user = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let result = unsafe {
+        GetProcessTimes(
+            handle.raw(),
+            &mut creation,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    if result.is_err() {
+        return (None, None, None);
+    }
+    let start_ms = filetime_to_unix_millis(creation);
+    let kernel_100 = (u64::from(kernel.dwHighDateTime) << 32) | u64::from(kernel.dwLowDateTime);
+    let user_100 = (u64::from(user.dwHighDateTime) << 32) | u64::from(user.dwLowDateTime);
+    (start_ms, Some(kernel_100), Some(user_100))
 }
 
 impl SystemProvider for WindowsProvider {
@@ -348,6 +410,10 @@ impl SystemProvider for WindowsProvider {
     /// - `SafeHandle` RAII: every handle closed exactly once, no manual
     ///   handle-close elsewhere (all lifetimes through `SafeHandle`)
     fn enumerate_processes(&self) -> Result<Vec<ProcessSnapshot>, ProviderError> {
+        // Wall time for CPU delta (spec Section 7): one timestamp per enumeration batch.
+        let now = Instant::now();
+        let logical_cores = logical_core_count();
+
         // Snapshot of all processes; failure here is a real provider error
         // (there are no processes to degrade over).
         let raw_snapshot =
@@ -390,9 +456,15 @@ impl SystemProvider for WindowsProvider {
                         // Successfully opened; collect what we can. A vanishing
                         // process between open and queries maps to a skipped row,
                         // not an error return.
-                        if let Some(snapshot) =
-                            collect_process_snapshot(&handle, pid, &name, thread_count_snapshot)
-                        {
+                        if let Some(snapshot) = collect_process_snapshot(
+                            &handle,
+                            pid,
+                            &name,
+                            thread_count_snapshot,
+                            Some(&self.cpu_tracker),
+                            Some(now),
+                            logical_cores,
+                        ) {
                             out.push(snapshot);
                         }
                         // else: vanishing — skip row, keep enumerating
@@ -447,6 +519,14 @@ impl SystemProvider for WindowsProvider {
             if next.is_err() {
                 break;
             }
+        }
+
+        // Prune tracker entries for pids no longer live - prevents unbounded growth
+        // and ensures PID reuse with same pid but different start_time doesn't alias.
+        {
+            let live_keys: Vec<(u32, Option<u64>)> =
+                out.iter().map(|s| (s.pid, s.start_time_ms)).collect();
+            self.cpu_tracker.lock().prune(&live_keys);
         }
 
         Ok(out)
@@ -517,8 +597,18 @@ impl SystemProvider for WindowsProvider {
         // Re-use enumeration collector but ensure we surface at least a usable
         // error for a truly vanished process. If collect returns None due to
         // vanishing between open and queries, map to ProcessGone.
-        let snapshot = collect_process_snapshot(&handle, pid, &name, None)
-            .ok_or(ProviderError::ProcessGone)?;
+        let now = Instant::now();
+        let logical_cores = logical_core_count();
+        let snapshot = collect_process_snapshot(
+            &handle,
+            pid,
+            &name,
+            None,
+            Some(&self.cpu_tracker),
+            Some(now),
+            logical_cores,
+        )
+        .ok_or(ProviderError::ProcessGone)?;
 
         // If all interesting metrics are None despite a handle, it may still be
         // a vanished-access boundary; check liveness: if handle is now dead,
@@ -668,12 +758,17 @@ fn find_process_name_in_snapshot(pid: u32) -> Result<Option<String>, ProviderErr
 ///
 /// Returns `None` when the process vanished between open and query — the
 /// caller treats that as a skipped row. Otherwise returns `Some(snapshot)` with
-/// individual unavailable metrics left as `None` (honest `—`).
+/// individual unavailable metrics left as `None` (honest `—`). When a CPU
+/// tracker is supplied, `cpu_percent` is populated via delta (spec Section 7);
+/// otherwise it stays `None`.
 fn collect_process_snapshot(
     handle: &SafeHandle,
     pid: u32,
     name: &str,
     thread_count_hint: Option<u32>,
+    cpu_tracker: Option<&Mutex<CpuTracker>>,
+    now: Option<Instant>,
+    logical_cores: u32,
 ) -> Option<ProcessSnapshot> {
     // Memory counters: PROCESS_MEMORY_COUNTERS_EX via GetProcessMemoryInfo.
     // A vanishing process surfaces as INVALID_HANDLE / ProcessGone there.
@@ -726,13 +821,19 @@ fn collect_process_snapshot(
     // Executable path via QueryFullProcessImageNameW (honest None on failure).
     let executable_path = query_image_name(handle);
 
-    // Start time via GetProcessTimes (creation FILETIME → Unix millis).
-    let start_time_ms = query_start_time(handle);
+    // Process times (start + CPU) via single GetProcessTimes call.
+    let (start_time_ms, kernel_100ns, user_100ns) = query_process_times(handle);
 
-    // If start-time query reported ProcessGone (handle died), skip row.
-    // `query_start_time` returns None for both "unsupported" and "gone";
-    // we only skip when the handle itself is dead, which is already covered
-    // by memory query's gone detection. So no extra gone check here.
+    // CPU delta (spec Section 7) when tracker and wall time are available.
+    let cpu_percent = match (cpu_tracker, now, kernel_100ns, user_100ns) {
+        (Some(tracker), Some(instant), Some(k), Some(u)) => {
+            let mut guard = tracker.lock();
+            guard
+                .update(pid, start_time_ms, k, u, instant, logical_cores)
+                .map(|v| v as f64)
+        }
+        _ => None,
+    };
 
     // Handle count via GetProcessHandleCount; None on denied/gone but not a skip.
     let handle_count = query_handle_count(handle);
@@ -751,7 +852,7 @@ fn collect_process_snapshot(
         name: name.to_owned(),
         access_denied: false,
         executable_path,
-        cpu_percent: None,
+        cpu_percent,
         working_set_bytes,
         private_bytes,
         commit_bytes,
@@ -812,39 +913,6 @@ fn query_image_name(handle: &SafeHandle) -> Option<String> {
         }
         return None;
     }
-}
-
-/// Queries `GetProcessTimes` and returns the creation time as Unix millis.
-fn query_start_time(handle: &SafeHandle) -> Option<u64> {
-    let mut creation = FILETIME {
-        dwLowDateTime: 0,
-        dwHighDateTime: 0,
-    };
-    let mut exit = FILETIME {
-        dwLowDateTime: 0,
-        dwHighDateTime: 0,
-    };
-    let mut kernel = FILETIME {
-        dwLowDateTime: 0,
-        dwHighDateTime: 0,
-    };
-    let mut user = FILETIME {
-        dwLowDateTime: 0,
-        dwHighDateTime: 0,
-    };
-    let result = unsafe {
-        GetProcessTimes(
-            handle.raw(),
-            &mut creation,
-            &mut exit,
-            &mut kernel,
-            &mut user,
-        )
-    };
-    if result.is_err() {
-        return None;
-    }
-    filetime_to_unix_millis(creation)
 }
 
 /// Converts a Windows `FILETIME` (100-ns intervals since 1601-01-01) to Unix

@@ -5,4 +5,5 @@
 //! `process://snapshot` via Tauri events. The frontend subscribes via
 //! `listen()` — never `setInterval`.
 
+pub mod cpu;
 pub mod sampler;
