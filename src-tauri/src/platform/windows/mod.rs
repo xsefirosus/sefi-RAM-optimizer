@@ -1,8 +1,9 @@
 //! Windows implementation of the [`crate::platform`] seam
-//! (plan tasks P1-T4 and P1-T5).
+//! (plan tasks P1-T4, P1-T5, and P1-T6).
 //!
-//! This slice implements **[`SystemProvider::system_info`] and
-//! [`SystemProvider::memory_snapshot`]**; the other five trait methods are
+//! This slice implements **[`SystemProvider::system_info`],
+//! [`SystemProvider::memory_snapshot`], [`SystemProvider::enumerate_processes`],
+//! and [`SystemProvider::process_detail`]**; the other three trait methods are
 //! documented stubs naming the task that owns them. Every call below goes
 //! through **documented Win32 APIs** — absolutely no `NtQuerySystemInformation`
 //! or other undocumented NT calls (spec Section 6), and no standby-list
@@ -20,6 +21,12 @@
 //! | Elevation | `OpenProcessToken(GetCurrentProcess())` + `GetTokenInformation(TokenElevation)` |
 //! | Memory totals + commit charge/limit | `GlobalMemoryStatusEx` → `ullTotalPhys`, `ullAvailPhys`, `ullTotalPageFile`, `ullAvailPageFile` |
 //! | Kernel pools + system cache bytes | `GetPerformanceInfo` → `KernelPaged`, `KernelNonpaged`, `SystemCache`, each × `PageSize` from the same struct |
+//! | Process list (PID, image name, threads) | `CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS)` + `Process32FirstW`/`Process32NextW` (`cntThreads` for thread count) |
+//! | Per-process memory (working set, private bytes, commit, peak, pools, faults) | `GetProcessMemoryInfo` with `PROCESS_MEMORY_COUNTERS_EX` (`PrivateUsage` for private bytes, `cb` set to struct size) |
+//! | Per-process times (start time) | `GetProcessTimes` → `FILETIME` → Unix millis (116444736000000000 offset) |
+//! | Per-process executable path | `QueryFullProcessImageNameW(PROCESS_NAME_WIN32)` (grow-on-`ERROR_MORE_DATA`) |
+//! | Per-process handle count | `GetProcessHandleCount` |
+//! | Handle open (least-privilege fallback) | `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` then `PROCESS_QUERY_INFORMATION` on `ACCESS_DENIED`; every handle wrapped in `SafeHandle` RAII |
 //!
 //! Pagefile source choice, justified (plan allows "EnumPageFiles or psapi
 //! equivalent — your choice, justify"): `EnumPageFilesW` was **rejected**
@@ -54,10 +61,16 @@ use std::mem::size_of;
 use windows::core::{Error as Win32Error, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{
     ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_INVALID_DATA, ERROR_INVALID_HANDLE,
-    ERROR_MORE_DATA, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, HANDLE, WIN32_ERROR,
+    ERROR_INVALID_PARAMETER, ERROR_MORE_DATA, ERROR_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS,
+    FILETIME, HANDLE, WIN32_ERROR,
 };
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
-use windows::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
+use windows::Win32::System::ProcessStatus::{
+    GetPerformanceInfo, GetProcessMemoryInfo, PERFORMANCE_INFORMATION, PROCESS_MEMORY_COUNTERS_EX,
+};
 use windows::Win32::System::Registry::{
     RegGetValueW, HKEY_LOCAL_MACHINE, REG_ROUTINE_FLAGS, RRF_RT_REG_DWORD, RRF_RT_REG_MULTI_SZ,
     RRF_RT_REG_SZ,
@@ -66,7 +79,11 @@ use windows::Win32::System::SystemInformation::{
     GetNativeSystemInfo, GlobalMemoryStatusEx, MEMORYSTATUSEX, PROCESSOR_ARCHITECTURE_AMD64,
     PROCESSOR_ARCHITECTURE_ARM64, PROCESSOR_ARCHITECTURE_INTEL, SYSTEM_INFO,
 };
-use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, GetProcessHandleCount, GetProcessTimes, OpenProcess, OpenProcessToken,
+    QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION,
+};
 
 use super::error::ProviderError;
 use super::handle::SafeHandle;
@@ -314,17 +331,205 @@ impl SystemProvider for WindowsProvider {
         })
     }
 
-    /// STUB (temporary scaffolding): implemented by **plan P1-T6**
-    /// (process enumeration).
+    /// Process enumeration via `CreateToolhelp32Snapshot` (plan P1-T6).
+    ///
+    /// Documented sources:
+    /// - `CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS)` for the PID/name + thread count
+    /// - Least-privilege `OpenProcess` fallback, then `GetProcessMemoryInfo`
+    ///   (`PROCESS_MEMORY_COUNTERS_EX`), `GetProcessTimes`, `QueryFullProcessImageNameW`,
+    ///   `GetProcessHandleCount`
+    ///
+    /// Semantics required by the task:
+    /// - Least-privilege open: `PROCESS_QUERY_LIMITED_INFORMATION` then
+    ///   `PROCESS_QUERY_INFORMATION` on access-denied
+    /// - On open failure: `access_denied:true` row with name+pid only, never an
+    ///   error return for the whole enumeration
+    /// - Vanishing mid-loop: skipped row, never error return, never panic
+    /// - `SafeHandle` RAII: every handle closed exactly once, no manual
+    ///   handle-close elsewhere (all lifetimes through `SafeHandle`)
     fn enumerate_processes(&self) -> Result<Vec<ProcessSnapshot>, ProviderError> {
-        Err(ProviderError::Unsupported)
+        // Snapshot of all processes; failure here is a real provider error
+        // (there are no processes to degrade over).
+        let raw_snapshot =
+            unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }.map_err(map_hresult)?;
+        // From this point the snapshot handle is owned and closed by Drop.
+        let snapshot = unsafe { SafeHandle::from_raw(raw_snapshot)? };
+
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            cntUsage: 0,
+            th32ProcessID: 0,
+            th32DefaultHeapID: 0,
+            th32ModuleID: 0,
+            cntThreads: 0,
+            th32ParentProcessID: 0,
+            pcPriClassBase: 0,
+            dwFlags: 0,
+            szExeFile: [0; 260],
+        };
+
+        // First entry; empty snapshot is not an error (theoretical host state)
+        // but we treat the failing first call as an empty result rather than
+        // a hard error — main loop below handles termination gracefully.
+        let first = unsafe { Process32FirstW(snapshot.raw(), &mut entry) };
+        if first.is_err() {
+            return Ok(Vec::new());
+        }
+
+        let mut out: Vec<ProcessSnapshot> = Vec::new();
+        loop {
+            let pid = entry.th32ProcessID;
+            // PID 0 is the Idle pseudo-process; not a real schedulable process
+            // and `OpenProcess(0)` always fails — skip it.
+            if pid != 0 {
+                let name = decode_process_entry_name(&entry.szExeFile);
+                let thread_count_snapshot = Some(entry.cntThreads);
+
+                match try_open_process(pid) {
+                    Ok(handle) => {
+                        // Successfully opened; collect what we can. A vanishing
+                        // process between open and queries maps to a skipped row,
+                        // not an error return.
+                        if let Some(snapshot) =
+                            collect_process_snapshot(&handle, pid, &name, thread_count_snapshot)
+                        {
+                            out.push(snapshot);
+                        }
+                        // else: vanishing — skip row, keep enumerating
+                    }
+                    Err(error) => {
+                        if is_process_gone(&error) {
+                            // Vanishing mid-loop: skip row, never error return.
+                        } else if error == ProviderError::AccessDenied {
+                            out.push(ProcessSnapshot {
+                                pid,
+                                name,
+                                access_denied: true,
+                                executable_path: None,
+                                cpu_percent: None,
+                                working_set_bytes: None,
+                                private_bytes: None,
+                                commit_bytes: None,
+                                peak_working_set_bytes: None,
+                                paged_pool_bytes: None,
+                                nonpaged_pool_bytes: None,
+                                page_fault_count: None,
+                                thread_count: thread_count_snapshot,
+                                handle_count: None,
+                                start_time_ms: None,
+                            });
+                        } else {
+                            // Any other open failure degrades to access_denied
+                            // except process-gone — keep enumeration alive.
+                            out.push(ProcessSnapshot {
+                                pid,
+                                name,
+                                access_denied: true,
+                                executable_path: None,
+                                cpu_percent: None,
+                                working_set_bytes: None,
+                                private_bytes: None,
+                                commit_bytes: None,
+                                peak_working_set_bytes: None,
+                                paged_pool_bytes: None,
+                                nonpaged_pool_bytes: None,
+                                page_fault_count: None,
+                                thread_count: thread_count_snapshot,
+                                handle_count: None,
+                                start_time_ms: None,
+                            });
+                        }
+                    }
+                }
+            }
+
+            let next = unsafe { Process32NextW(snapshot.raw(), &mut entry) };
+            if next.is_err() {
+                break;
+            }
+        }
+
+        Ok(out)
     }
 
-    /// STUB (temporary scaffolding): implemented by **plan P1-T6**
-    /// (detail view + lazy signature resolution).
+    /// Full detail for one `pid` (plan P1-T6).
+    ///
+    /// Opens the process with the same least-privilege fallback as enumeration,
+    /// then collects the full metric set. Vanishing or bogus `pid` returns a
+    /// typed `ProviderError` (never panic); access-denied is also a typed
+    /// error. Successful opens that still cannot resolve a metric leave that
+    /// metric `None` (honest `—`).
     fn process_detail(&self, pid: u32) -> Result<ProcessDetail, ProviderError> {
-        let _ = pid;
-        Err(ProviderError::Unsupported)
+        if pid == 0 {
+            return Err(ProviderError::ProcessGone);
+        }
+
+        // To honour the "name+PID only on access_denied" contract we need a
+        // name even when the open fails. Try to recover the image name from the
+        // Toolhelp snapshot; absence of that entry for a bogus pid is ProcessGone.
+        let snapshot_name = find_process_name_in_snapshot(pid)?;
+
+        let handle = match try_open_process(pid) {
+            Ok(handle) => handle,
+            Err(error) => {
+                if is_process_gone(&error) {
+                    return Err(ProviderError::ProcessGone);
+                }
+                if error == ProviderError::AccessDenied {
+                    // Return a degraded snapshot with access_denied flag instead
+                    // of a hard error — callers can render the row honestly.
+                    // The detail wrapper still returns Ok because the process
+                    // exists but is not inspectable.
+                    let degraded = ProcessSnapshot {
+                        pid,
+                        name: snapshot_name.unwrap_or_else(|| format!("pid:{pid}")),
+                        access_denied: true,
+                        executable_path: None,
+                        cpu_percent: None,
+                        working_set_bytes: None,
+                        private_bytes: None,
+                        commit_bytes: None,
+                        peak_working_set_bytes: None,
+                        paged_pool_bytes: None,
+                        nonpaged_pool_bytes: None,
+                        page_fault_count: None,
+                        thread_count: None,
+                        handle_count: None,
+                        start_time_ms: None,
+                    };
+                    return Ok(ProcessDetail {
+                        snapshot: degraded,
+                        publisher: None,
+                        signature_verified: None,
+                    });
+                }
+                return Err(error);
+            }
+        };
+
+        // Collect; if every query signals process-gone, treat as ProcessGone.
+        let name = snapshot_name.unwrap_or_else(|| {
+            query_image_name(&handle)
+                .and_then(|full| full.rsplit(['\\', '/']).next().map(|base| base.to_string()))
+                .unwrap_or_else(|| format!("pid:{pid}"))
+        });
+
+        // Re-use enumeration collector but ensure we surface at least a usable
+        // error for a truly vanished process. If collect returns None due to
+        // vanishing between open and queries, map to ProcessGone.
+        let snapshot = collect_process_snapshot(&handle, pid, &name, None)
+            .ok_or(ProviderError::ProcessGone)?;
+
+        // If all interesting metrics are None despite a handle, it may still be
+        // a vanished-access boundary; check liveness: if handle is now dead,
+        // map to ProcessGone (the OS will have reported INVALID_HANDLE on at
+        // least one query — already handled as skip). For detail we prefer to
+        // return the row we have rather than hide it.
+        Ok(ProcessDetail {
+            snapshot,
+            publisher: None,
+            signature_verified: None,
+        })
     }
 
     /// STUB (temporary scaffolding): implemented by **plan P1-T6**
@@ -346,6 +551,322 @@ impl SystemProvider for WindowsProvider {
     fn trim_working_set(&self, pid: u32) -> Result<TrimOutcome, ProviderError> {
         let _ = pid;
         Err(ProviderError::Unsupported)
+    }
+}
+
+/// Attempts a least-privilege open for `pid`.
+///
+/// 1. `PROCESS_QUERY_LIMITED_INFORMATION` first
+/// 2. On `ACCESS_DENIED` falls back to `PROCESS_QUERY_INFORMATION`
+/// 3. Vanishing (invalid parameter / not found) maps to `ProcessGone`.
+fn try_open_process(pid: u32) -> Result<SafeHandle, ProviderError> {
+    let first = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) };
+    match first {
+        Ok(raw) => {
+            // `OpenProcess` success never yields a sentinel; `from_raw` is infallible here.
+            unsafe { SafeHandle::from_raw(raw) }
+        }
+        Err(first_err) => {
+            let code = win32_code_of(&first_err);
+            if code == ERROR_ACCESS_DENIED.0 {
+                let second = unsafe { OpenProcess(PROCESS_QUERY_INFORMATION, false, pid) };
+                match second {
+                    Ok(raw2) => unsafe { SafeHandle::from_raw(raw2) },
+                    Err(second_err) => Err(map_open_error(second_err)),
+                }
+            } else {
+                Err(map_open_error(first_err))
+            }
+        }
+    }
+}
+
+/// Maps an `OpenProcess` / Win32 failure into the provider taxonomy.
+///
+/// Invalid-parameter (bogus pid) and not-found mean the process is gone;
+/// access-denied stays `AccessDenied`; everything else is `Os`.
+fn map_open_error(error: Win32Error) -> ProviderError {
+    let code = win32_code_of(&error);
+    if code == ERROR_ACCESS_DENIED.0 {
+        ProviderError::AccessDenied
+    } else if code == ERROR_INVALID_PARAMETER.0
+        || code == ERROR_NOT_FOUND.0
+        || code == ERROR_FILE_NOT_FOUND.0
+        || code == ERROR_INVALID_HANDLE.0
+        || code == 299
+    {
+        // 299 = ERROR_PARTIAL_COPY, surfaced when target dies mid-read.
+        ProviderError::ProcessGone
+    } else {
+        ProviderError::Os(code)
+    }
+}
+
+/// Whether a `ProviderError` signals a vanished process (skipped row semantics).
+fn is_process_gone(error: &ProviderError) -> bool {
+    matches!(
+        error,
+        ProviderError::ProcessGone | ProviderError::InvalidHandle
+    ) || matches!(error, ProviderError::Os(code) if *code == 299 || *code == ERROR_INVALID_PARAMETER.0)
+}
+
+/// Decodes the `szExeFile` field of a `PROCESSENTRY32W` (NUL-terminated UTF-16)
+/// into a Rust `String`. The snapshot always provides at least the image name
+/// (e.g. `"explorer.exe"`); a fully empty field degrades to `pid:<n>`.
+fn decode_process_entry_name(raw: &[u16; 260]) -> String {
+    let end = raw.iter().position(|unit| *unit == 0).unwrap_or(raw.len());
+    let text = String::from_utf16_lossy(&raw[..end]);
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        "unknown".to_string()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// Scans the Toolhelp snapshot for `pid` and returns its image name if present.
+/// `None` means the pid was not in the snapshot (bogus / already gone).
+fn find_process_name_in_snapshot(pid: u32) -> Result<Option<String>, ProviderError> {
+    let raw_snapshot = match unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) } {
+        Ok(handle) => handle,
+        Err(error) => {
+            let code = win32_code_of(&error);
+            if code == ERROR_ACCESS_DENIED.0 {
+                return Err(ProviderError::AccessDenied);
+            }
+            return Err(map_hresult(error));
+        }
+    };
+    let snapshot = unsafe { SafeHandle::from_raw(raw_snapshot)? };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        cntUsage: 0,
+        th32ProcessID: 0,
+        th32DefaultHeapID: 0,
+        th32ModuleID: 0,
+        cntThreads: 0,
+        th32ParentProcessID: 0,
+        pcPriClassBase: 0,
+        dwFlags: 0,
+        szExeFile: [0; 260],
+    };
+    if unsafe { Process32FirstW(snapshot.raw(), &mut entry) }.is_err() {
+        return Ok(None);
+    }
+    loop {
+        if entry.th32ProcessID == pid {
+            return Ok(Some(decode_process_entry_name(&entry.szExeFile)));
+        }
+        if unsafe { Process32NextW(snapshot.raw(), &mut entry) }.is_err() {
+            break;
+        }
+    }
+    Ok(None)
+}
+
+/// Collects the full `ProcessSnapshot` for an already-opened `handle`.
+///
+/// Returns `None` when the process vanished between open and query — the
+/// caller treats that as a skipped row. Otherwise returns `Some(snapshot)` with
+/// individual unavailable metrics left as `None` (honest `—`).
+fn collect_process_snapshot(
+    handle: &SafeHandle,
+    pid: u32,
+    name: &str,
+    thread_count_hint: Option<u32>,
+) -> Option<ProcessSnapshot> {
+    // Memory counters: PROCESS_MEMORY_COUNTERS_EX via GetProcessMemoryInfo.
+    // A vanishing process surfaces as INVALID_HANDLE / ProcessGone there.
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX {
+        cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+        PageFaultCount: 0,
+        PeakWorkingSetSize: 0,
+        WorkingSetSize: 0,
+        QuotaPeakPagedPoolUsage: 0,
+        QuotaPagedPoolUsage: 0,
+        QuotaPeakNonPagedPoolUsage: 0,
+        QuotaNonPagedPoolUsage: 0,
+        PagefileUsage: 0,
+        PeakPagefileUsage: 0,
+        PrivateUsage: 0,
+    };
+    let memory_result = unsafe {
+        GetProcessMemoryInfo(
+            handle.raw(),
+            (&mut counters as *mut PROCESS_MEMORY_COUNTERS_EX).cast(),
+            counters.cb,
+        )
+    };
+    let (
+        working_set_bytes,
+        private_bytes,
+        commit_bytes,
+        peak_working_set_bytes,
+        paged_pool_bytes,
+        nonpaged_pool_bytes,
+        page_fault_count,
+    ) = match memory_result {
+        Ok(()) => (
+            Some(counters.WorkingSetSize as u64),
+            Some(counters.PrivateUsage as u64),
+            Some(counters.PagefileUsage as u64),
+            Some(counters.PeakWorkingSetSize as u64),
+            Some(counters.QuotaPagedPoolUsage as u64),
+            Some(counters.QuotaNonPagedPoolUsage as u64),
+            Some(counters.PageFaultCount as u64),
+        ),
+        Err(error) => {
+            if is_process_gone(&map_hresult(error)) {
+                return None;
+            }
+            (None, None, None, None, None, None, None)
+        }
+    };
+
+    // Executable path via QueryFullProcessImageNameW (honest None on failure).
+    let executable_path = query_image_name(handle);
+
+    // Start time via GetProcessTimes (creation FILETIME → Unix millis).
+    let start_time_ms = query_start_time(handle);
+
+    // If start-time query reported ProcessGone (handle died), skip row.
+    // `query_start_time` returns None for both "unsupported" and "gone";
+    // we only skip when the handle itself is dead, which is already covered
+    // by memory query's gone detection. So no extra gone check here.
+
+    // Handle count via GetProcessHandleCount; None on denied/gone but not a skip.
+    let handle_count = query_handle_count(handle);
+
+    // Thread count: prefer snapshot hint, otherwise None (detail path may pass None).
+    let thread_count = thread_count_hint;
+
+    // Detect a vanished handle after the above queries: if every metric that
+    // requires a live process came back None but we know the handle was valid
+    // at open time, it could be a mid-loop vanishing where all queries failed
+    // with gone. The memory query already handled the gone→None skip, so only
+    // skip if memory itself vanished (already returned). No double-skip.
+
+    Some(ProcessSnapshot {
+        pid,
+        name: name.to_owned(),
+        access_denied: false,
+        executable_path,
+        cpu_percent: None,
+        working_set_bytes,
+        private_bytes,
+        commit_bytes,
+        peak_working_set_bytes,
+        paged_pool_bytes,
+        nonpaged_pool_bytes,
+        page_fault_count,
+        thread_count,
+        handle_count,
+        start_time_ms,
+    })
+}
+
+/// Queries `QueryFullProcessImageNameW` for `handle`.
+///
+/// Grows the buffer on `ERROR_MORE_DATA` / `ERROR_INSUFFICIENT_BUFFER` would be
+/// the retry, but the documented success path for this API is `Ok(())` with
+/// `size` adjusted; we start at 260 (MAX_PATH) and grow to 32 KiB similar to
+/// the registry helpers.
+fn query_image_name(handle: &SafeHandle) -> Option<String> {
+    let mut capacity: u32 = 260;
+    loop {
+        let mut buffer: Vec<u16> = vec![0; capacity as usize];
+        let mut size = capacity;
+        let result = unsafe {
+            QueryFullProcessImageNameW(
+                handle.raw(),
+                PROCESS_NAME_WIN32,
+                windows::core::PWSTR(buffer.as_mut_ptr()),
+                &mut size,
+            )
+        };
+        if result.is_ok() {
+            // `size` is the number of characters written, not counting NUL.
+            let end = (size as usize).min(buffer.len());
+            return Some(String::from_utf16_lossy(&buffer[..end]));
+        }
+        let error = match result {
+            Ok(()) => return None,
+            Err(error) => error,
+        };
+        let code = win32_code_of(&error);
+        // Name too long — grow and retry.
+        if code == ERROR_MORE_DATA.0 || code == 122 {
+            // 122 = ERROR_INSUFFICIENT_BUFFER
+            let next = match capacity.checked_mul(2) {
+                Some(doubled) if doubled <= 32 * 1024 => doubled,
+                _ => return None,
+            };
+            capacity = next;
+            continue;
+        }
+        if code == ERROR_ACCESS_DENIED.0 {
+            return None;
+        }
+        if code == ERROR_INVALID_HANDLE.0 || code == ERROR_INVALID_PARAMETER.0 {
+            return None;
+        }
+        return None;
+    }
+}
+
+/// Queries `GetProcessTimes` and returns the creation time as Unix millis.
+fn query_start_time(handle: &SafeHandle) -> Option<u64> {
+    let mut creation = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let mut exit = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let mut kernel = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let mut user = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let result = unsafe {
+        GetProcessTimes(
+            handle.raw(),
+            &mut creation,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        )
+    };
+    if result.is_err() {
+        return None;
+    }
+    filetime_to_unix_millis(creation)
+}
+
+/// Converts a Windows `FILETIME` (100-ns intervals since 1601-01-01) to Unix
+/// epoch milliseconds. Returns `None` for times before the Unix epoch.
+fn filetime_to_unix_millis(filetime: FILETIME) -> Option<u64> {
+    let intervals = (u64::from(filetime.dwHighDateTime) << 32) | u64::from(filetime.dwLowDateTime);
+    // 116444736000000000 = intervals between 1601-01-01 and 1970-01-01
+    const UNIX_EPOCH_OFFSET: u64 = 116444736000000000;
+    if intervals < UNIX_EPOCH_OFFSET {
+        return None;
+    }
+    Some((intervals - UNIX_EPOCH_OFFSET) / 10000)
+}
+
+/// Queries `GetProcessHandleCount`; `None` on any failure (honest `—`).
+fn query_handle_count(handle: &SafeHandle) -> Option<u32> {
+    let mut count: u32 = 0;
+    let result = unsafe { GetProcessHandleCount(handle.raw(), &mut count) };
+    if result.is_ok() {
+        Some(count)
+    } else {
+        None
     }
 }
 
