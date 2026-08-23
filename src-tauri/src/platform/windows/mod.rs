@@ -103,6 +103,9 @@ use super::SystemProvider;
 mod pdh;
 use self::pdh::sample_memory_counters;
 
+mod risk;
+pub use self::risk::risk_signals;
+
 /// Upper bound for one registry value read; every value this task reads is
 /// far below it (strings ≤ 128 bytes, `PagingFiles` lists a handful of short
 /// lines). Growing past the bound maps to `Os(ERROR_MORE_DATA)` instead of

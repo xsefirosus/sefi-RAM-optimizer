@@ -744,6 +744,33 @@ pub const DIAGNOSTICS_IDLE_RSS_BUDGET_MB: u64 = 100;
 /// Diagnostics self-monitor: Average CPU budget (%) on a 4-core machine.
 pub const DIAGNOSTICS_AVG_CPU_BUDGET_PERCENT: f64 = 1.0;
 
+// ── Process risk classification (spec Section 10) ────────────────────────────
+///
+/// Data supporting `intelligence/risk.rs` (P2-T5). Not a tunable band — the
+/// list below is quoted **verbatim** from spec Section 10's "Protect critical
+/// Windows processes and system components" block and lives here only to
+/// honor the single-source rule that keeps all classification knowledge in
+/// one reviewed file.
+
+/// Image names that mark a process as spoof-shaped when they appear WITHOUT
+/// any strong protecting signal. Name matches are suspicion (`HighRisk`),
+/// never protection — see `intelligence/risk.rs` for the decision rules.
+pub const RISK_PROTECTED_PROCESS_NAMES: &[&str] = &[
+    "system",
+    "registry",
+    "memory compression",
+    "smss.exe",
+    "csrss.exe",
+    "wininit.exe",
+    "services.exe",
+    "lsass.exe",
+    "winlogon.exe",
+    "svchost.exe",
+    "dwm.exe",
+    "fontdrvhost.exe",
+    "ctfmon.exe",
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1054,6 +1081,49 @@ mod tests {
         assert_eq!(BYTES_PER_GB, 1024 * 1024 * 1024);
         assert_eq!(BYTES_PER_MB, BYTES_PER_KB * 1024);
         assert_eq!(BYTES_PER_GB, BYTES_PER_MB * 1024);
+    }
+
+    /// The protected-name list is spec Section 10 data, quoted verbatim:
+    /// exactly these thirteen entries, pre-lowered, unique.
+    #[test]
+    fn risk_protected_process_names_match_spec_section_10() {
+        let spec_order = [
+            "system",
+            "registry",
+            "memory compression",
+            "smss.exe",
+            "csrss.exe",
+            "wininit.exe",
+            "services.exe",
+            "lsass.exe",
+            "winlogon.exe",
+            "svchost.exe",
+            "dwm.exe",
+            "fontdrvhost.exe",
+            "ctfmon.exe",
+        ];
+        assert_eq!(RISK_PROTECTED_PROCESS_NAMES.len(), spec_order.len());
+        for (actual, expected) in RISK_PROTECTED_PROCESS_NAMES.iter().zip(spec_order) {
+            assert_eq!(
+                *actual, expected,
+                "list must quote spec Section 10 verbatim"
+            );
+        }
+        // Pre-normalized contract: comparisons rely on already-lowercase data.
+        for name in RISK_PROTECTED_PROCESS_NAMES {
+            assert_eq!(
+                name.to_ascii_lowercase(),
+                *name,
+                "entries must be stored lowercase"
+            );
+        }
+        let unique: std::collections::HashSet<_> =
+            RISK_PROTECTED_PROCESS_NAMES.iter().copied().collect();
+        assert_eq!(
+            unique.len(),
+            RISK_PROTECTED_PROCESS_NAMES.len(),
+            "no duplicates"
+        );
     }
 
     #[test]

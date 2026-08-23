@@ -22,6 +22,11 @@ pub mod types;
 /// `windows`-crate import inside this subtree.
 #[cfg(windows)]
 pub mod windows;
+/// Risk-signal collector for one process (plan P2-T5). Re-exported here so
+/// consumers above the seam never reference the `windows` submodule path
+/// (no-leak rule, spec Section 4).
+#[cfg(windows)]
+pub use self::windows::risk_signals;
 #[cfg(windows)]
 pub use self::windows::WindowsProvider;
 
