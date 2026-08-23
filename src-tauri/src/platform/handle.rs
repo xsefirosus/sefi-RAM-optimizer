@@ -39,6 +39,14 @@
 use super::error::ProviderError;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 
+/// Test-only gate serializing every test in the crate that mints or closes
+/// real kernel handles. `pub(crate)` since P2-T2: the PDH tests
+/// (`windows/pdh.rs`) churn query handles concurrently, and Windows recycles
+/// handle-table values aggressively — without this lock, probe-after-close
+/// asserts can observe a *recycled* live handle (ABA) and flake.
+#[cfg(test)]
+pub(crate) static HANDLE_TEST_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Exclusive owner of one live Win32 kernel handle.
 ///
 /// Construction refuses the two sentinel values (`NULL` and
@@ -135,9 +143,11 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
     use windows::core::{Error as Win32Error, HRESULT};
     use windows::Win32::Foundation::{GetHandleInformation, ERROR_INVALID_HANDLE};
+    use windows::Win32::Storage::FileSystem::{
+        FileNameInfo, GetFileInformationByHandleEx, FILE_NAME_INFO,
+    };
 
     static HANDLE_TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
-    static HANDLE_TEST_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     /// Mints a real kernel handle (an open temp file) and strips std's RAII
     /// with `mem::forget` so exactly one owner — the test — holds it.
@@ -172,16 +182,52 @@ mod tests {
         unsafe { GetHandleInformation(raw, &mut flags) }
     }
 
-    /// Pins the exact failure mode of a closed handle: ERROR_INVALID_HANDLE,
-    /// not any other OS error.
-    fn assert_probe_reports_invalid_handle(probe: Result<(), Win32Error>) {
-        match probe {
-            Ok(()) => panic!("handle still alive after its single owner closed"),
-            Err(error) => assert_eq!(
-                error.code(),
-                HRESULT::from_win32(ERROR_INVALID_HANDLE.0),
-                "close probe must fail with exactly ERROR_INVALID_HANDLE"
-            ),
+    /// Recycling-immune close probe (P2-T2): a live raw *value* proves
+    /// nothing after `CloseHandle` — another thread's fresh object can be
+    /// occupying the recycled slot (observed as flakes once PDH tests churned
+    /// query handles concurrently). So when the value is still live, the
+    /// underlying object is identified via its file name: only OUR uniquely
+    /// named fixture file counts as "not closed". Returns `true` when the
+    /// original object is provably gone (exact `ERROR_INVALID_HANDLE`, or a
+    /// live value belonging to some other/recycled object).
+    ///
+    /// # Panics
+    /// If the probe fails with an error code other than
+    /// `ERROR_INVALID_HANDLE` (that exact code is part of the P1-T3 contract).
+    fn original_object_is_gone(raw: HANDLE, unique_file_name: &str) -> bool {
+        let mut flags: u32 = 0;
+        match unsafe { GetHandleInformation(raw, &mut flags) } {
+            Err(error) => {
+                assert_eq!(
+                    error.code(),
+                    HRESULT::from_win32(ERROR_INVALID_HANDLE.0),
+                    "close probe must fail with exactly ERROR_INVALID_HANDLE"
+                );
+                true
+            }
+            Ok(()) => {
+                // Value live — identify the object behind it. Buffer holds a
+                // FILE_NAME_INFO with a flexible FileName array; read at most
+                // what both the declared length and our buffer allow.
+                let mut buffer = vec![0u8; 1024];
+                let query = unsafe {
+                    GetFileInformationByHandleEx(
+                        raw,
+                        FileNameInfo,
+                        buffer.as_mut_ptr().cast(),
+                        buffer.len() as u32,
+                    )
+                };
+                if query.is_err() {
+                    return true; // unreadable → cannot be our open fixture file
+                }
+                let info = unsafe { &*(buffer.as_ptr().cast::<FILE_NAME_INFO>()) };
+                let max_chars = buffer.len() - size_of::<u32>();
+                let chars = (info.FileNameLength as usize / 2).min(max_chars);
+                let units = unsafe { std::slice::from_raw_parts(info.FileName.as_ptr(), chars) };
+                let live_path = String::from_utf16_lossy(units).to_ascii_lowercase();
+                !live_path.ends_with(&unique_file_name.to_ascii_lowercase())
+            }
         }
     }
 
@@ -220,7 +266,10 @@ mod tests {
         let moved = handle;
         drop(moved);
 
-        assert_probe_reports_invalid_handle(probe_alive(raw));
+        assert!(
+            original_object_is_gone(raw, "sefiram_p1t3_roundtrip"),
+            "handle still alive after its single owner closed"
+        );
         cleanup(&path);
     }
 
@@ -246,7 +295,10 @@ mod tests {
         std::mem::forget(duplicate_owner); // opt-out: leak beats double-close
         drop(owner);
 
-        assert_probe_reports_invalid_handle(probe_alive(raw));
+        assert!(
+            original_object_is_gone(raw, "sefiram_p1t3_doublewrap"),
+            "handle still alive after its single owner closed"
+        );
         cleanup(&path);
     }
 

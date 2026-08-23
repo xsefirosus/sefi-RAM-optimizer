@@ -57,8 +57,9 @@ pub struct PagefileInfo {
 ///
 /// Fields backed unconditionally by documented APIs (`GlobalMemoryStatusEx`)
 /// are plain numbers; every metric that can genuinely be unavailable is
-/// `Option`. Standby/Modified/Zeroed stay `None` until the PDH path lands in
-/// P2-T2 — undocumented APIs are forbidden (spec Section 6).
+/// `Option`. Since P2-T2 the PDH-backed fields (standby, pagefile %, fault
+/// rates) populate when their counters read; Active/Modified/Zeroed remain
+/// `None` permanently — no documented source exists (spec Section 6).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemorySnapshot {
@@ -76,13 +77,18 @@ pub struct MemorySnapshot {
     /// undocumented and forbidden (spec Section 6). An honest em dash beats
     /// a fake number.
     pub free_physical_bytes: Option<u64>,
-    /// Active (in-use by processes/kernel) bytes; no documented source yet, PDH in P2-T2, `None` until then.
+    /// Active (in-use by processes/kernel) bytes; no documented source —
+    /// no PDH counter exposes it either (checked P2-T2), `None` permanently.
     pub active_bytes: Option<u64>,
-    /// Standby cache bytes; populated from PDH in P2-T2, `None` until then.
+    /// Standby cache bytes; sum of the three PDH
+    /// `Memory\Standby Cache * Bytes` counters since P2-T2, `None` when any
+    /// of them is unavailable.
     pub standby_bytes: Option<u64>,
-    /// Modified page-list bytes; populated from PDH in P2-T2, `None` for now.
+    /// Modified page-list bytes; no documented source — no PDH counter
+    /// exposes it either (checked P2-T2), `None` permanently.
     pub modified_bytes: Option<u64>,
-    /// Zeroed page-list bytes; populated from PDH in P2-T2, `None` for now.
+    /// Zeroed page-list bytes; no documented source — no PDH counter
+    /// exposes it either (checked P2-T2), `None` permanently.
     pub zeroed_bytes: Option<u64>,
     /// Current commit charge in bytes.
     pub commit_usage_bytes: u64,
@@ -93,7 +99,8 @@ pub struct MemorySnapshot {
     /// `None` when the commit limit is zero (degenerate host state): the
     /// ratio is undefined there and must not be fabricated as `0.0`.
     pub commit_percentage: Option<f64>,
-    /// Paging File `% Usage` counter; PDH in P2-T2, `None` until then.
+    /// Paging File `% Usage` counter; PDH since P2-T2, `None` when the
+    /// counter is unavailable.
     pub pagefile_usage_percentage: Option<f64>,
     /// Kernel paged pool bytes (`GetPerformanceInfo`).
     pub paged_pool_bytes: Option<u64>,
@@ -101,9 +108,11 @@ pub struct MemorySnapshot {
     pub nonpaged_pool_bytes: Option<u64>,
     /// System cache resident bytes (`GetPerformanceInfo`).
     pub system_cache_bytes: Option<u64>,
-    /// `Memory\Page Faults/sec`; PDH in P2-T2, `None` until then.
+    /// `Memory\Page Faults/sec`; PDH since P2-T2, `None` before the first
+    /// baseline sample or when the counter is unavailable.
     pub page_faults_per_sec: Option<f64>,
-    /// `Memory\Pages Input/sec` (hard faults); PDH in P2-T2, `None` for now.
+    /// `Memory\Pages Input/sec` (hard faults); PDH since P2-T2, `None`
+    /// before the first baseline sample or when the counter is unavailable.
     pub hard_page_faults_per_sec: Option<f64>,
 }
 

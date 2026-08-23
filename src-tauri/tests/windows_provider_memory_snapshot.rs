@@ -149,19 +149,17 @@ fn consecutive_snapshots_hold_totals_and_bound_available_drift() {
 }
 
 #[test]
-fn pdh_backed_and_list_metrics_stay_none_until_p2_t2() {
-    // Pins the honest-absence boundary of this slice: these fields have no
-    // documented single-call source yet (PDH counters arrive in plan P2-T2;
-    // list data needs undocumented NtQuerySystemInformation, forbidden).
+fn undocumented_list_metrics_stay_none_after_pdh() {
+    // P2-T2 populated the four PDH-backed fields (see
+    // windows_provider_pdh.rs); what REMAINS honestly None forever are the
+    // list sizes with no documented source: free/zeroed needs forbidden
+    // NtQuerySystemInformation, and no documented PDH counter exposes
+    // active/modified/zeroed list bytes.
     let snap = snapshot();
     assert_eq!(snap.free_physical_bytes, None, "needs forbidden NT APIs");
     assert_eq!(snap.active_bytes, None);
-    assert_eq!(snap.standby_bytes, None);
     assert_eq!(snap.modified_bytes, None);
     assert_eq!(snap.zeroed_bytes, None);
-    assert_eq!(snap.pagefile_usage_percentage, None);
-    assert_eq!(snap.page_faults_per_sec, None);
-    assert_eq!(snap.hard_page_faults_per_sec, None);
 }
 
 #[test]

@@ -48,13 +48,13 @@ export interface MemorySnapshot {
   availablePhysicalBytes: number;
   /** null = no documented source (needs forbidden undocumented APIs). */
   freePhysicalBytes: number | null;
-  /** null = PDH in P2-T2, no documented source yet. */
+  /** null = no documented source (PDH checked in P2-T2; stays null forever). */
   activeBytes: number | null;
-  /** null = PDH in P2-T2. */
+  /** PDH since P2-T2; null when the counter is unavailable. */
   standbyBytes: number | null;
-  /** null = PDH in P2-T2. */
+  /** null = no documented source (PDH checked in P2-T2; stays null forever). */
   modifiedBytes: number | null;
-  /** null = PDH in P2-T2. */
+  /** null = no documented source (PDH checked in P2-T2; stays null forever). */
   zeroedBytes: number | null;
   commitUsageBytes: number;
   commitLimitBytes: number;

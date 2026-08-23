@@ -26,7 +26,9 @@ pub enum ProviderError {
     /// The platform or current build does not support the requested metric.
     #[error("unsupported on this platform")]
     Unsupported,
-    /// A performance counter could not be read (PDH arrives in P2-T2).
+    /// A performance counter could not be read (PDH path since P2-T2;
+    /// graceful degradation normally prefers a per-field `Option::None`
+    /// over failing the whole call with this variant).
     #[error("performance counter unavailable")]
     CounterUnavailable,
     /// Raw Win32 error code from an API failure with no mapped variant above.

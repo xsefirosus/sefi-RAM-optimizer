@@ -26,6 +26,9 @@
 //! | Per-process times (start time) | `GetProcessTimes` → `FILETIME` → Unix millis (116444736000000000 offset) |
 //! | Per-process executable path | `QueryFullProcessImageNameW(PROCESS_NAME_WIN32)` (grow-on-`ERROR_MORE_DATA`) |
 //! | Per-process handle count | `GetProcessHandleCount` |
+//! | Standby cache bytes | PDH `Memory\Standby Cache {Core,Normal Priority,Reserve} Bytes`, summed (all three required) |
+//! | Paging-file usage % | PDH `Paging File(_Total)\% Usage` |
+//! | Page-fault rates | PDH `Memory\Page Faults/sec` + `Memory\Pages Input/sec` (two-collection deltas; first sample `None`) |
 //! | Handle open (least-privilege fallback) | `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` then `PROCESS_QUERY_INFORMATION` on `ACCESS_DENIED`; every handle wrapped in `SafeHandle` RAII |
 //!
 //! Pagefile source choice, justified (plan allows "EnumPageFiles or psapi
@@ -97,6 +100,9 @@ use super::types::{
 };
 use super::SystemProvider;
 
+mod pdh;
+use self::pdh::sample_memory_counters;
+
 /// Upper bound for one registry value read; every value this task reads is
 /// far below it (strings ≤ 128 bytes, `PagingFiles` lists a handful of short
 /// lines). Growing past the bound maps to `Os(ERROR_MORE_DATA)` instead of
@@ -105,18 +111,23 @@ const REG_MAX_BUFFER_BYTES: u32 = 16 * 1024;
 
 /// Windows provider behind the [`SystemProvider`] seam.
 ///
-/// Holds a [`CpuTracker`] for delta-based CPU computation (spec Section 7).
-/// Every method gathers fresh data from the OS; the tracker is interior-
-/// mutable via `Mutex` so `&self` (trait) stays `Send + Sync`.
+/// Holds a [`CpuTracker`] for delta-based CPU computation (spec Section 7)
+/// and a lazily-opened PDH session for rate/list counters (plan P2-T2). Both
+/// are interior-mutable via `Mutex` so `&self` (trait) stays `Send + Sync`;
+/// every method gathers fresh data from the OS.
 #[derive(Debug)]
 pub struct WindowsProvider {
     cpu_tracker: Mutex<CpuTracker>,
+    /// PDH query session (`None` until first successful open; a failed open
+    /// retries on the next snapshot — see `pdh.rs`).
+    memory_counters: pdh::SharedSession,
 }
 
 impl Default for WindowsProvider {
     fn default() -> Self {
         Self {
             cpu_tracker: Mutex::new(CpuTracker::new()),
+            memory_counters: Mutex::new(None),
         }
     }
 }
@@ -285,9 +296,15 @@ impl SystemProvider for WindowsProvider {
     ///
     /// Deliberately `None`, never faked: free/zeroed list bytes (no
     /// documented API separates them from standby; needs forbidden
-    /// undocumented `NtQuerySystemInformation`), Active/Standby/Modified/
-    /// Zeroed, page-fault rates and paging-file usage % (rate/list counters
-    /// land with PDH in plan P2-T2).
+    /// undocumented `NtQuerySystemInformation`), Active/Modified/Zeroed list
+    /// bytes (no documented PDH counter exists either — re-checked when PDH
+    /// landed in P2-T2).
+    ///
+    /// Since P2-T2, four fields are populated through the PDH session
+    /// (`pdh.rs`): `standby_bytes`, `pagefile_usage_percentage`,
+    /// `page_faults_per_sec`, `hard_page_faults_per_sec`. Rate counters need
+    /// two collections, so a fresh provider's very first snapshot reports
+    /// them `None` (same honest-first-sample rule as `CpuTracker`).
     fn memory_snapshot(&self) -> Result<MemorySnapshot, ProviderError> {
         // dwLength must be initialized before the call (documented
         // requirement of MEMORYSTATUSEX).
@@ -370,26 +387,29 @@ impl SystemProvider for WindowsProvider {
         let nonpaged_pool_bytes = Some(pages_to_bytes(perf.KernelNonpaged)?);
         let system_cache_bytes = Some(pages_to_bytes(perf.SystemCache)?);
 
+        // PDH counters (plan P2-T2): rate/list metrics through the shared
+        // session. Any unavailability inside degrades to None per field —
+        // never an error for the whole snapshot (see pdh.rs contract).
+        let counters = sample_memory_counters(&self.memory_counters);
+
         Ok(MemorySnapshot {
             total_physical_bytes: total,
             used_physical_bytes: used,
             available_physical_bytes: available,
             free_physical_bytes: None, // documented-API ceiling, see type docs
-            active_bytes: None,        // list data lands with PDH, P2-T2
-            standby_bytes: None,       // P2-T2 (PDH)
-            modified_bytes: None,      // P2-T2 (PDH)
-            zeroed_bytes: None,        // P2-T2 (PDH)
+            active_bytes: None,        // no documented source (PDH checked, P2-T2)
+            standby_bytes: counters.standby_bytes,
+            modified_bytes: None, // no documented source (PDH checked, P2-T2)
+            zeroed_bytes: None,   // no documented source (PDH checked, P2-T2)
             commit_usage_bytes: commit_usage,
             commit_limit_bytes: commit_limit,
             commit_percentage,
-            pagefile_usage_percentage: None, // rate counter, PDH, P2-T2
+            pagefile_usage_percentage: counters.pagefile_usage_percentage,
             paged_pool_bytes,
             nonpaged_pool_bytes,
             system_cache_bytes,
-            // Rate counters need a PDH query interval; one snapshot cannot
-            // honestly produce a per-second number. Both land in P2-T2.
-            page_faults_per_sec: None,
-            hard_page_faults_per_sec: None,
+            page_faults_per_sec: counters.page_faults_per_sec,
+            hard_page_faults_per_sec: counters.hard_page_faults_per_sec,
         })
     }
 
