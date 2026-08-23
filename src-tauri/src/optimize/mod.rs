@@ -16,6 +16,7 @@
 
 pub mod analyzer;
 pub mod cooldown;
+pub mod entry;
 pub mod safety;
 
 /// Re-export the single source of thresholds for ergonomic `optimize` imports.
@@ -33,6 +34,7 @@ pub use self::analyzer::{
 pub use self::cooldown::{
     CooldownStoreError, GlobalBlockReason, GlobalCooldown, JsonFileCooldownTracker, NotReady,
 };
+pub use self::entry::{evaluate_for_entry_point, EntryPoint};
 pub use self::safety::{
     CooldownTracker, DenyReason, ExclusionMode, ExclusionSet, OptimizeContext, RevertHistory,
     RiskSource, SafetyManager, Verdict,
