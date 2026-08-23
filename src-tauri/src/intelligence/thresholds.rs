@@ -355,6 +355,43 @@ pub const HEALTH_SCORE_FAIR_MIN: u8 = 50;
 /// Below this is "Critical".
 pub const HEALTH_SCORE_NEEDS_ATTENTION_MIN: u8 = 30;
 
+// ── Health score — kernel pool pressure bands (ratio of total RAM) ─────────────
+///
+/// Input to the kernel-pool axis of `health_score` (P2-T4): combined paged +
+/// nonpaged pool bytes as a fraction of total physical RAM, computed by the
+/// caller from `MemorySnapshot` fields (`kernel_paged_bytes +
+/// kernel_nonpaged_bytes) / total_physical_bytes`). Pools are pages the
+/// kernel will not page out on demand, so unlike process working sets they
+/// permanently subtract from usable RAM.
+///
+/// Healthy desktops sit near ~2% of RAM combined (measured range on the
+/// canonical 8–32 GB targets); drivers or leaking kernel allocations push
+/// nonpaged pool into hundreds of MB and beyond. Bands step by 2% of RAM,
+/// mirroring how the available-MB bands double: each step is roughly as
+/// user-visible as the last because pinned pages compound with any other
+/// pressure axis.
+
+/// Pool ratio ≥ this → `0` quality on the kernel-pool health axis.
+///
+/// Rationale: ≥10% of physical RAM pinned in pools is unambiguous pathology
+/// (1.6 GB on 16 GB) — historically driver leaks or registry-managed pool
+/// pressure; never seen transiently on healthy hosts.
+pub const HEALTH_POOL_RATIO_CRITICAL: f64 = 0.10;
+
+/// Pool ratio ≥ this → at most `0.25` quality on the kernel-pool axis.
+pub const HEALTH_POOL_RATIO_HIGH: f64 = 0.06;
+
+/// Pool ratio ≥ this → at most `0.5` quality on the kernel-pool axis.
+pub const HEALTH_POOL_RATIO_MODERATE: f64 = 0.04;
+
+/// Pool ratio ≥ this → at most `0.75` quality on the kernel-pool axis.
+/// Below this the axis is fully healthy (`1.0`).
+///
+/// Rationale: 2% is the observed healthy floor on quiet desktops; scoring it
+/// as merely "good" rather than perfect keeps a creeping pool leak from
+/// jumping the score discontinuously when it crosses the band edge.
+pub const HEALTH_POOL_RATIO_LOW: f64 = 0.02;
+
 // ── Growth detection ──────────────────────────────────────────────────────────
 ///
 /// Track `private_bytes` per PID over time, fit a line, require *both* slope

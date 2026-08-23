@@ -9,10 +9,11 @@
 //! reviewable in one place and prevents drift between builds (spec Section 8
 //! determinism requirement).
 //!
-//! Modules beside this file so far: [`pressure`] (P2-T3). Future ones
-//! (`health.rs`, `risk.rs`, `growth.rs`, `candidates.rs`) will follow the same
+//! Modules beside this file so far: [`pressure`] (P2-T3), [`health`] (P2-T4).
+//! Future ones (`risk.rs`, `growth.rs`, `candidates.rs`) will follow the same
 //! rule: `use crate::intelligence::thresholds::*;` as their only source of
 //! tunable values.
 
+pub mod health;
 pub mod pressure;
 pub mod thresholds;
