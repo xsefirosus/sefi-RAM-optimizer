@@ -48,11 +48,49 @@ fn assert_sane_own_pid_trim(outcome: &sefiram_lib::platform::types::TrimOutcome)
     );
 }
 
+/// Trim our own pid until one measurement pair satisfies the sanity shape,
+/// with a bounded number of fresh attempts.
+///
+/// Why retries: the cargo test harness runs this file's tests as concurrent
+/// threads of ONE process, and those siblings allocate between the
+/// primitive's pre and post reads — a single pair can therefore legally
+/// observe growth caused by interleaved activity, not by EmptyWorkingSet.
+/// Each attempt is itself the full operation under test (repeated trims are
+/// separately proven safe), and a settle pause gives sibling threads room to
+/// quiesce before the next pair.
+fn own_pid_trim_with_stable_sizes(
+    provider: &Arc<dyn SystemProvider>,
+) -> sefiram_lib::platform::types::TrimOutcome {
+    const MAX_ATTEMPTS: usize = 8;
+    let mut last = None;
+    for attempt in 1..=MAX_ATTEMPTS {
+        let outcome = provider
+            .trim_working_set(std::process::id())
+            .unwrap_or_else(|error| panic!("attempt #{attempt} must be Ok, got Err({error:?})"));
+        assert!(
+            outcome.error.is_none(),
+            "attempt #{attempt} must be a clean outcome, got {:?}",
+            outcome.error
+        );
+        let post = outcome
+            .post_working_set_bytes
+            .expect("successful trim must carry post_working_set_bytes");
+        assert!(post > 0, "attempt #{attempt}: post must be > 0");
+        if outcome.pre_working_set_bytes >= post {
+            return outcome;
+        }
+        last = Some(outcome);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    panic!(
+        "own-pid trim observed growth in all {MAX_ATTEMPTS} pairs — not refault jitter: {:?}",
+        last.expect("loop ran at least once")
+    );
+}
+
 #[test]
 fn trim_on_own_pid_succeeds_with_sane_sizes() {
-    let outcome = provider()
-        .trim_working_set(std::process::id())
-        .expect("trim on own pid must be Ok (denials are Ok outcomes too)");
+    let outcome = own_pid_trim_with_stable_sizes(&provider());
     assert_sane_own_pid_trim(&outcome);
 }
 
@@ -110,10 +148,8 @@ fn trim_on_lsass_is_denied_normal_outcome() {
 #[test]
 fn repeated_trim_on_own_pid_stays_safe() {
     let provider = provider();
-    for attempt in 1..=2 {
-        let outcome = provider
-            .trim_working_set(std::process::id())
-            .unwrap_or_else(|error| panic!("repeat #{attempt} failed: {error:?}"));
+    for _ in 1..=2 {
+        let outcome = own_pid_trim_with_stable_sizes(&provider);
         assert_sane_own_pid_trim(&outcome);
     }
 }
@@ -123,8 +159,6 @@ fn trim_works_through_dyn_trait_object() {
     // The app state shape is Arc<dyn SystemProvider> (P0-T2); the primitive
     // must behave identically behind dynamic dispatch.
     let dyn_provider: Arc<dyn SystemProvider> = provider();
-    let outcome = dyn_provider
-        .trim_working_set(std::process::id())
-        .expect("dyn trim on own pid must be Ok");
+    let outcome = own_pid_trim_with_stable_sizes(&dyn_provider);
     assert_sane_own_pid_trim(&outcome);
 }

@@ -9,17 +9,51 @@
 //! - unknown pid on `process_detail` / `trim_working_set` is `ProcessGone`
 //! - rows marked `accessDenied` in the fixture stay `access_denied: true` and
 //!   never gain synthesized metrics
+//!
+//! # Trim simulation (plan P3-T3)
+//!
+//! Fixtures may declare a `trimSchedule` map keyed by pid:
+//!
+//! ```json
+//! "trimSchedule": { "4200": [120000000, 130000000, 140000000] }
+//! ```
+//!
+//! For a scheduled pid, a successful [`SystemProvider::trim_working_set`]
+//! records the trim instant against the injected [`Clock`] and reports the
+//! first schedule entry as the immediate post-trim working set. Later
+//! `enumerate_processes` / `process_detail` reads resolve that pid's working
+//! set by elapsed time since the trim: entry *i* applies once the elapsed time
+//! reaches analyzer offset *i* (`SCHEDULE_OFFSET_SECS`, mirroring the
+//! `ANALYZER_T0/T10/T30_SECS` thresholds — parity is pinned by a test), and
+//! the last entry holds indefinitely (a stable plateau). Processes without a
+//! schedule entry keep the legacy deterministic half-trim behavior and are
+//! never affected by recorded trims. Pair the mock with the analyzer's
+//! `ManualClock` + `StepSleeper` via [`MockProvider::from_scenario_with_clock`]
+//! to simulate whole revert/sustain stories with zero real sleeping.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use parking_lot::Mutex as ParkingMutex;
 use serde::{Deserialize, Serialize};
 
+use crate::clock::{Clock, SystemClock};
 use crate::platform::error::ProviderError;
 use crate::platform::types::{
     MemorySnapshot, ProcessDetail, ProcessSnapshot, SystemInfo, TrimOutcome,
 };
 use crate::platform::SystemProvider;
+
+/// Analyzer sample offsets this simulation models, in seconds after a trim.
+///
+/// Deliberately mirrors `ANALYZER_T0_SECS` / `ANALYZER_T10_SECS` /
+/// `ANALYZER_T30_SECS` in `intelligence/thresholds.rs` (single-source rule:
+/// the values are re-declared here as private simulation data only because
+/// `platform/` must not depend on `intelligence/`; the equality is pinned by
+/// `schedule_offsets_mirror_analyzer_thresholds` below).
+const SCHEDULE_OFFSET_SECS: [u64; 3] = [0, 10, 30];
+
+const MILLIS_PER_SEC: u64 = 1000;
 
 /// Raw fixture shape as stored in JSON.
 ///
@@ -35,9 +69,13 @@ pub struct RawFixture {
     pub foreground_pid: Option<u32>,
     #[serde(default)]
     pub user_idle_millis: u64,
+    /// Declarative post-trim working-set schedule keyed by pid (plan P3-T3):
+    /// `trimSchedule: { "<pid>": [ws_at_T0, ws_at_T10s, ws_at_T30s] }`.
+    /// Absent (all P1-T7 fixtures) means the legacy deterministic half-trim.
+    #[serde(default)]
+    pub trim_schedule: HashMap<u32, Vec<u64>>,
 }
 
-#[derive(Debug)]
 struct MockInner {
     system_info: SystemInfo,
     memory_snapshot: MemorySnapshot,
@@ -45,8 +83,28 @@ struct MockInner {
     by_pid: HashMap<u32, ProcessSnapshot>,
     foreground_pid: Option<u32>,
     user_idle_millis: u64,
+    trim_schedule: HashMap<u32, Vec<u64>>,
+    /// pid → instant of the most recent successful trim (schedule pids only).
+    trims: ParkingMutex<HashMap<u32, u64>>,
+    clock: Arc<dyn Clock>,
 }
 
+/// Manual impl: `dyn Clock` is not `Debug`, and the clock's identity is not
+/// load-bearing for diagnostics anyway.
+impl std::fmt::Debug for MockInner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MockInner")
+            .field("system_info", &self.system_info)
+            .field("memory_snapshot", &self.memory_snapshot)
+            .field("processes", &self.processes)
+            .field("by_pid", &self.by_pid)
+            .field("foreground_pid", &self.foreground_pid)
+            .field("user_idle_millis", &self.user_idle_millis)
+            .field("trim_schedule", &self.trim_schedule)
+            .field("trims", &self.trims)
+            .finish_non_exhaustive()
+    }
+}
 /// Deterministic mock behind the [`SystemProvider`] seam.
 ///
 /// Cheap to clone — inner data is `Arc`'d.
@@ -58,12 +116,30 @@ pub struct MockProvider {
 impl MockProvider {
     /// Build from a JSON string that matches `RawFixture` shape.
     pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
+        Self::from_json_with_clock(json, Arc::new(SystemClock))
+    }
+
+    /// [`MockProvider::from_json`] against a caller-owned clock — the seam the
+    /// analyzer tests use to fast-forward time deterministically.
+    pub fn from_json_with_clock(
+        json: &str,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, serde_json::Error> {
         let raw: RawFixture = serde_json::from_str(json)?;
-        Ok(Self::from_raw(raw))
+        Ok(Self::build(raw, clock))
     }
 
     /// Build from an already-parsed fixture.
     pub fn from_raw(raw: RawFixture) -> Self {
+        Self::from_raw_with_clock(raw, Arc::new(SystemClock))
+    }
+
+    /// [`MockProvider::from_raw`] against a caller-owned clock.
+    pub fn from_raw_with_clock(raw: RawFixture, clock: Arc<dyn Clock>) -> Self {
+        Self::build(raw, clock)
+    }
+
+    fn build(raw: RawFixture, clock: Arc<dyn Clock>) -> Self {
         let mut by_pid: HashMap<u32, ProcessSnapshot> = HashMap::new();
         for proc in &raw.processes {
             by_pid.insert(proc.pid, proc.clone());
@@ -75,25 +151,37 @@ impl MockProvider {
             by_pid,
             foreground_pid: raw.foreground_pid,
             user_idle_millis: raw.user_idle_millis,
+            trim_schedule: raw.trim_schedule,
+            trims: ParkingMutex::new(HashMap::new()),
+            clock,
         };
         Self {
             inner: Arc::new(inner),
         }
     }
 
-    /// Load one of the three canned scenarios by name.
+    /// Load one of the canned scenarios by name.
     ///
-    /// Accepted names are `normal_16gb`, `pressure_high_16gb`, `critical_8gb`
-    /// — exactly the fixture file stems. Uses `include_str!` so the JSON is
-    /// embedded at compile time and the build fails if a fixture disappears.
+    /// Accepted names are `normal_16gb`, `pressure_high_16gb`, `critical_8gb`,
+    /// and the P3-T3 pair `trim_reverts` / `trim_sustains` — exactly the
+    /// fixture file stems. Uses `include_str!` so the JSON is embedded at
+    /// compile time and the build fails if a fixture disappears.
     pub fn from_scenario(name: &str) -> Result<Self, String> {
+        Self::from_scenario_with_clock(name, Arc::new(SystemClock))
+    }
+
+    /// [`MockProvider::from_scenario`] against a caller-owned clock.
+    pub fn from_scenario_with_clock(name: &str, clock: Arc<dyn Clock>) -> Result<Self, String> {
         let json: &'static str = match name {
             "normal_16gb" => include_str!("fixtures/normal_16gb.json"),
             "pressure_high_16gb" => include_str!("fixtures/pressure_high_16gb.json"),
             "critical_8gb" => include_str!("fixtures/critical_8gb.json"),
+            "trim_reverts" => include_str!("fixtures/trim_reverts.json"),
+            "trim_sustains" => include_str!("fixtures/trim_sustains.json"),
             _ => return Err(format!("unknown mock scenario: {name}")),
         };
-        Self::from_json(json).map_err(|err| format!("fixture parse failed for {name}: {err}"))
+        Self::from_json_with_clock(json, clock)
+            .map_err(|err| format!("fixture parse failed for {name}: {err}"))
     }
 
     /// Convenience: the `normal_16gb` scenario.
@@ -118,8 +206,50 @@ impl MockProvider {
             "normal_16gb" => Ok(include_str!("fixtures/normal_16gb.json")),
             "pressure_high_16gb" => Ok(include_str!("fixtures/pressure_high_16gb.json")),
             "critical_8gb" => Ok(include_str!("fixtures/critical_8gb.json")),
+            "trim_reverts" => Ok(include_str!("fixtures/trim_reverts.json")),
+            "trim_sustains" => Ok(include_str!("fixtures/trim_sustains.json")),
             _ => Err(format!("unknown scenario: {name}")),
         }
+    }
+
+    /// Working set a scheduled pid reports at `now`, given its fixture row and
+    /// the instant of its last successful trim.
+    ///
+    /// Entry *i* of the schedule applies once elapsed seconds reach
+    /// [`SCHEDULE_OFFSET_SECS`][i]; the final entry holds indefinitely (stable
+    /// plateau — simulation honesty: nothing re-grows the process).
+    fn scheduled_working_set(schedule: &[u64], elapsed_millis: u64) -> u64 {
+        let elapsed_secs = elapsed_millis / MILLIS_PER_SEC;
+        let mut value = schedule.first().copied().unwrap_or(0);
+        for (idx, offset) in SCHEDULE_OFFSET_SECS.iter().enumerate() {
+            if elapsed_secs >= *offset {
+                if let Some(entry) = schedule.get(idx) {
+                    value = *entry;
+                }
+            }
+        }
+        value
+    }
+
+    /// The working set `snapshot` currently reports, honoring any recorded
+    /// trim. Unscheduled pids, empty-schedule entries, and never-trimmed
+    /// scheduled pids all report their fixture value unchanged.
+    fn effective_ws(&self, snapshot: &ProcessSnapshot) -> Option<u64> {
+        let base = snapshot.working_set_bytes?;
+        let schedule = self.inner.trim_schedule.get(&snapshot.pid)?;
+        if schedule.is_empty() {
+            return Some(base);
+        }
+        let trimmed_at = {
+            let trims = self.inner.trims.lock();
+            match trims.get(&snapshot.pid).copied() {
+                Some(at) => at,
+                // Scheduled but not yet trimmed: still the fixture value.
+                None => return Some(base),
+            }
+        };
+        let elapsed = self.inner.clock.now_millis().saturating_sub(trimmed_at);
+        Some(Self::scheduled_working_set(schedule, elapsed))
     }
 }
 
@@ -133,7 +263,13 @@ impl SystemProvider for MockProvider {
     }
 
     fn enumerate_processes(&self) -> Result<Vec<ProcessSnapshot>, ProviderError> {
-        Ok(self.inner.processes.clone())
+        let mut rows = self.inner.processes.clone();
+        for row in &mut rows {
+            if let Some(ws) = self.effective_ws(row) {
+                row.working_set_bytes = Some(ws);
+            }
+        }
+        Ok(rows)
     }
 
     fn process_detail(&self, pid: u32) -> Result<ProcessDetail, ProviderError> {
@@ -141,11 +277,17 @@ impl SystemProvider for MockProvider {
             return Err(ProviderError::ProcessGone);
         }
         match self.inner.by_pid.get(&pid) {
-            Some(snapshot) => Ok(ProcessDetail {
-                snapshot: snapshot.clone(),
-                publisher: None,
-                signature_verified: None,
-            }),
+            Some(snapshot) => {
+                let mut snap = snapshot.clone();
+                if let Some(ws) = self.effective_ws(&snap) {
+                    snap.working_set_bytes = Some(ws);
+                }
+                Ok(ProcessDetail {
+                    snapshot: snap,
+                    publisher: None,
+                    signature_verified: None,
+                })
+            }
             None => Err(ProviderError::ProcessGone),
         }
     }
@@ -170,6 +312,19 @@ impl SystemProvider for MockProvider {
                         pre_working_set_bytes: pre,
                         post_working_set_bytes: None,
                         error: Some(ProviderError::AccessDenied),
+                    })
+                } else if let Some(schedule) = self.inner.trim_schedule.get(&pid) {
+                    // Declarative simulation (plan P3-T3): the receipt's post
+                    // is the schedule's T+0 entry, and the trim instant starts
+                    // the elapsed-time clock the later samples read.
+                    let now = self.inner.clock.now_millis();
+                    let pre = self.effective_ws(snapshot).unwrap_or(0);
+                    self.inner.trims.lock().insert(pid, now);
+                    let post = schedule.first().copied();
+                    Ok(TrimOutcome {
+                        pre_working_set_bytes: pre,
+                        post_working_set_bytes: post,
+                        error: None,
                     })
                 } else {
                     let pre = snapshot.working_set_bytes.unwrap_or(0);
@@ -521,5 +676,169 @@ mod tests {
             Ok(v) => v,
             Err(err) => panic!("{err:?}"),
         };
+    }
+
+    // ── Trim-schedule simulation (plan P3-T3) ────────────────────────────────
+
+    use crate::clock::{ManualClock, Sleeper, StepSleeper};
+
+    const T0_INSTANT: u64 = 1_700_000_000_000;
+    const NOTES_PID: u32 = 4200;
+
+    /// Scheduled trim records the instant and reports the T+0 entry as post.
+    #[test]
+    fn scheduled_trim_receipt_reports_t0_entry_and_starts_clock() {
+        let clock = Arc::new(ManualClock::new(T0_INSTANT));
+        let clock_dyn: Arc<dyn Clock> = clock.clone();
+        let provider = match MockProvider::from_scenario_with_clock("trim_sustains", clock_dyn) {
+            Ok(p) => p,
+            Err(err) => panic!("{err}"),
+        };
+        let outcome = match provider.trim_working_set(NOTES_PID) {
+            Ok(o) => o,
+            Err(err) => panic!("scheduled trim failed: {err:?}"),
+        };
+        assert_eq!(outcome.pre_working_set_bytes, 800_000_000);
+        assert_eq!(outcome.post_working_set_bytes, Some(120_000_000));
+        assert!(outcome.error.is_none());
+    }
+
+    /// Detail/enumerate resolve the working set by elapsed time since the
+    /// trim, stepping at exactly 10 s / 30 s and holding the final entry.
+    #[test]
+    fn scheduled_ws_steps_at_offsets_then_holds_plateau() {
+        let clock = Arc::new(ManualClock::new(T0_INSTANT));
+        let clock_dyn: Arc<dyn Clock> = clock.clone();
+        let provider = match MockProvider::from_scenario_with_clock("trim_sustains", clock_dyn) {
+            Ok(p) => p,
+            Err(err) => panic!("{err}"),
+        };
+        let ws_now = |provider: &MockProvider| match provider.process_detail(NOTES_PID) {
+            Ok(d) => d.snapshot.working_set_bytes,
+            Err(err) => panic!("detail failed: {err:?}"),
+        };
+        // Before any trim: fixture value verbatim.
+        assert_eq!(ws_now(&provider), Some(800_000_000));
+
+        assert_eq!(
+            provider.trim_working_set(NOTES_PID),
+            Ok(TrimOutcome {
+                pre_working_set_bytes: 800_000_000,
+                post_working_set_bytes: Some(120_000_000),
+                error: None,
+            })
+        );
+        assert_eq!(ws_now(&provider), Some(120_000_000), "T+0 entry");
+
+        clock.advance(9_999);
+        assert_eq!(ws_now(&provider), Some(120_000_000), "1 ms before T+10s");
+        clock.advance(1);
+        assert_eq!(ws_now(&provider), Some(130_000_000), "exactly T+10s");
+        clock.advance(19_999);
+        assert_eq!(ws_now(&provider), Some(130_000_000), "1 ms before T+30s");
+        clock.advance(1);
+        assert_eq!(ws_now(&provider), Some(140_000_000), "exactly T+30s");
+        clock.advance(600_000);
+        assert_eq!(ws_now(&provider), Some(140_000_000), "plateau holds");
+
+        // Enumeration agrees with detail — table rows cannot contradict
+        // analysis.
+        let enumerated = match provider.enumerate_processes() {
+            Ok(v) => v,
+            Err(err) => panic!("enumerate failed: {err:?}"),
+        };
+        let notes = enumerated
+            .iter()
+            .find(|row| row.pid == NOTES_PID)
+            .unwrap_or_else(|| panic!("pid {NOTES_PID} missing from enumeration"));
+        assert_eq!(notes.working_set_bytes, Some(140_000_000));
+    }
+
+    /// Unscheduled pids keep the legacy half-trim behavior byte-for-byte even
+    /// after a trim, and their rows never move over time.
+    #[test]
+    fn unscheduled_pid_keeps_legacy_trim_behavior() {
+        let clock = Arc::new(ManualClock::new(T0_INSTANT));
+        let clock_dyn: Arc<dyn Clock> = clock.clone();
+        let provider = match MockProvider::from_scenario_with_clock("trim_sustains", clock_dyn) {
+            Ok(p) => p,
+            Err(err) => panic!("{err}"),
+        };
+        let outcome = match provider.trim_working_set(5700) {
+            Ok(o) => o,
+            Err(err) => panic!("legacy trim failed: {err:?}"),
+        };
+        assert_eq!(outcome.pre_working_set_bytes, 90_000_000);
+        assert_eq!(outcome.post_working_set_bytes, Some(45_000_000));
+        clock.advance(31_000);
+        let detail = match provider.process_detail(5700) {
+            Ok(d) => d,
+            Err(err) => panic!("detail failed: {err:?}"),
+        };
+        // Legacy pids are static: still the fixture value, never scheduled.
+        assert_eq!(detail.snapshot.working_set_bytes, Some(90_000_000));
+    }
+
+    /// The simulation offsets stay glued to the analyzer thresholds they
+    /// mirror (`platform/` must not import `intelligence/`, so equality is
+    /// pinned here instead of by a shared constant).
+    #[test]
+    fn schedule_offsets_mirror_analyzer_thresholds() {
+        use crate::intelligence::thresholds::{
+            ANALYZER_T0_SECS, ANALYZER_T10_SECS, ANALYZER_T30_SECS,
+        };
+        assert_eq!(
+            SCHEDULE_OFFSET_SECS,
+            [ANALYZER_T0_SECS, ANALYZER_T10_SECS, ANALYZER_T30_SECS]
+        );
+    }
+
+    /// Both P3-T3 fixtures parse through the exact wire path MockProvider
+    /// uses, including the string-keyed `trimSchedule` map, and round-trip.
+    #[test]
+    fn trim_fixtures_parse_and_round_trip() {
+        for name in ["trim_reverts", "trim_sustains"] {
+            let json = match MockProvider::fixture_json(name) {
+                Ok(j) => j,
+                Err(err) => panic!("fixture_json {name}: {err}"),
+            };
+            let raw: RawFixture = match serde_json::from_str(json) {
+                Ok(v) => v,
+                Err(err) => panic!("parse {name}: {err}"),
+            };
+            let schedule = raw
+                .trim_schedule
+                .get(&NOTES_PID)
+                .unwrap_or_else(|| panic!("{name} must schedule pid {NOTES_PID}"));
+            assert_eq!(
+                schedule.len(),
+                3,
+                "{name} schedule covers all three offsets"
+            );
+            let back = match serde_json::to_string(&raw) {
+                Ok(s) => s,
+                Err(err) => panic!("serialize {name}: {err}"),
+            };
+            assert!(back.contains("trimSchedule"), "{name} key stays camelCase");
+            // And the provider actually builds from it with an injected clock.
+            let provider = match MockProvider::from_scenario_with_clock(
+                name,
+                Arc::new(ManualClock::new(T0_INSTANT)),
+            ) {
+                Ok(p) => p,
+                Err(err) => panic!("{name} build: {err}"),
+            };
+            let _ = provider.system_info();
+        }
+    }
+
+    /// Sleeper import sanity inside the mock module's own docs-by-test: the
+    /// paired clock/sleeper types compose (used by analyzer tests next).
+    #[test]
+    fn step_sleeper_composes_with_mock_clock() {
+        let clock = Arc::new(ManualClock::new(T0_INSTANT));
+        let sleeper = StepSleeper::new(clock.clone());
+        sleeper.sleep(10_000);
+        assert_eq!(clock.now_millis(), T0_INSTANT + 10_000);
     }
 }

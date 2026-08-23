@@ -1,0 +1,95 @@
+{
+  "systemInfo": {
+    "windowsVersion": "10.0.26200",
+    "buildNumber": 26200,
+    "architecture": "x86_64",
+    "totalRamBytes": 17179869184,
+    "cpuModel": "Intel(R) Core(TM) Ultra 7",
+    "logicalCores": 16,
+    "pagefiles": [
+      {
+        "path": "C:\\pagefile.sys",
+        "minSizeMb": null,
+        "maxSizeMb": null
+      }
+    ],
+    "elevated": true
+  },
+  "memorySnapshot": {
+    "totalPhysicalBytes": 17179869184,
+    "usedPhysicalBytes": 13421772800,
+    "availablePhysicalBytes": 3758096384,
+    "freePhysicalBytes": null,
+    "activeBytes": null,
+    "standbyBytes": null,
+    "modifiedBytes": null,
+    "zeroedBytes": null,
+    "commitUsageBytes": 10737418240,
+    "commitLimitBytes": 25769803776,
+    "commitPercentage": 41.66666666666667,
+    "pagefileUsagePercentage": null,
+    "pagedPoolBytes": 188743680,
+    "nonpagedPoolBytes": 94371840,
+    "systemCacheBytes": 1073741824,
+    "pageFaultsPerSec": null,
+    "hardPageFaultsPerSec": null
+  },
+  "processes": [
+    {
+      "pid": 4,
+      "name": "System",
+      "accessDenied": true,
+      "executablePath": null,
+      "cpuPercent": null,
+      "workingSetBytes": null,
+      "privateBytes": null,
+      "commitBytes": null,
+      "peakWorkingSetBytes": null,
+      "pagedPoolBytes": null,
+      "nonpagedPoolBytes": null,
+      "pageFaultCount": null,
+      "threadCount": 160,
+      "handleCount": null,
+      "startTimeMs": null
+    },
+    {
+      "pid": 4200,
+      "name": "notes.exe",
+      "accessDenied": false,
+      "executablePath": "C:\\Program Files\\CoolNotes\\notes.exe",
+      "cpuPercent": 0.2,
+      "workingSetBytes": 800000000,
+      "privateBytes": 500000000,
+      "commitBytes": 620000000,
+      "peakWorkingSetBytes": 900000000,
+      "pagedPoolBytes": 524288,
+      "nonpagedPoolBytes": 262144,
+      "pageFaultCount": 210000,
+      "threadCount": 24,
+      "handleCount": 640,
+      "startTimeMs": 1700000000000
+    },
+    {
+      "pid": 5700,
+      "name": "notepad.exe",
+      "accessDenied": false,
+      "executablePath": "C:\\Windows\\System32\\notepad.exe",
+      "cpuPercent": 0.0,
+      "workingSetBytes": 90000000,
+      "privateBytes": 40000000,
+      "commitBytes": 55000000,
+      "peakWorkingSetBytes": 120000000,
+      "pagedPoolBytes": 131072,
+      "nonpagedPoolBytes": 65536,
+      "pageFaultCount": 30000,
+      "threadCount": 12,
+      "handleCount": 220,
+      "startTimeMs": 1700000200000
+    }
+  ],
+  "foregroundPid": null,
+  "userIdleMillis": 9999999,
+  "trimSchedule": {
+    "4200": [150000000, 620000000, 700000000]
+  }
+}
