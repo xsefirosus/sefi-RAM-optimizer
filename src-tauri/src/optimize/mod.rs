@@ -8,13 +8,14 @@
 //! and `cooldown` reviewable in one diff and prevents arithmetic drift between
 //! builds.
 //!
-//! Future submodules (`engine.rs`, `cooldown.rs`) will be
-//! added beside this file. [`safety`] already exists: it is the single gate
-//! every optimization operation must pass (spec Section 10), and [`analyzer`]
-//! is the before/after measurement + revert verdict layer beside it (plan
-//! P3-T3).
+//! [`safety`] is the single gate every optimization operation must pass
+//! (spec Section 10), [`analyzer`] is the before/after measurement + revert
+//! verdict layer beside it (plan P3-T3), and [`cooldown`] persists the
+//! per-process post-trim windows plus the run-level global/freeze gates
+//! (plan P3-T4). `engine.rs` lands with P4-T3.
 
 pub mod analyzer;
+pub mod cooldown;
 pub mod safety;
 
 /// Re-export the single source of thresholds for ergonomic `optimize` imports.
@@ -28,6 +29,9 @@ pub use crate::intelligence::thresholds;
 pub use self::analyzer::{
     AnalysisReport, AnalyzerError, BeforeAfterAnalyzer, InMemoryRevertHistory,
     JsonFileRevertHistory, RevertHistoryStore, RevertStoreError, TrimResult, WorkingSetTimeline,
+};
+pub use self::cooldown::{
+    CooldownStoreError, GlobalBlockReason, GlobalCooldown, JsonFileCooldownTracker, NotReady,
 };
 pub use self::safety::{
     CooldownTracker, DenyReason, ExclusionMode, ExclusionSet, OptimizeContext, RevertHistory,
