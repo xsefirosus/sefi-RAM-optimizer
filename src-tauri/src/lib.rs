@@ -12,6 +12,7 @@ use tauri::Manager;
 
 use crate::clock::{Clock, SystemClock, ThreadSleeper};
 use crate::monitor::history::HistoryStore;
+use crate::monitor::idle::IdleTracker;
 use crate::monitor::sampler::{Sampler, SamplerConfig};
 use crate::optimize::analyzer::{BeforeAfterAnalyzer, JsonFileRevertHistory};
 use crate::optimize::cooldown::{GlobalCooldown, JsonFileCooldownTracker};
@@ -109,11 +110,16 @@ pub fn run() {
             app.manage(manual_runner);
 
             let config = SamplerConfig::default();
+            // Per-PID idle tracking (plan P4-T1): fed by the sampler's
+            // process-tier tick, read by ranking layers (P4-T2 onward).
+            let idle_tracker = Arc::new(parking_lot::Mutex::new(IdleTracker::new()));
+            app.manage(Arc::clone(&idle_tracker));
             let handle = Sampler::spawn(
                 app.handle().clone(),
                 Arc::clone(&provider),
                 config,
                 Some(history),
+                Some(idle_tracker),
             );
 
             // Managed state: sampler handle owns the background thread for the

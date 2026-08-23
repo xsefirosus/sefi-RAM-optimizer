@@ -13,16 +13,24 @@
 //! Since plan P2-T7 every successful memory snapshot is also fed into the
 //! three-tier [`HistoryStore`] (see `history_sample_from_snapshot`), so the
 //! chart command layer can answer range queries without any frontend polling.
+//!
+//! Since plan P4-T1 every successful process enumeration is fed into the
+//! shared [`IdleTracker`](crate::monitor::idle::IdleTracker) — the exact
+//! snapshot batch whose `cpu_percent` values came from `CpuTracker`, so
+//! per-PID idle tracking consumes the one CPU evidence stream (spec
+//! Section 12) instead of re-enumerating.
 
 use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
+use parking_lot::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::intelligence::pressure::{self, classify};
 use crate::monitor::history::HistorySample;
 use crate::monitor::history::HistoryStore;
+use crate::monitor::idle::IdleTracker;
 use crate::platform::types::MemorySnapshot;
 use crate::platform::SystemProvider;
 
@@ -152,16 +160,21 @@ impl Sampler {
     /// When `history` is `Some`, every successful memory snapshot is also fed
     /// into the [`HistoryStore`] (plan P2-T7) so the chart layers can query
     /// the three-tier window without ever polling the frontend.
+    ///
+    /// When `idle` is `Some`, every successful process enumeration is fed
+    /// into that shared [`IdleTracker`] (plan P4-T1) so ranking layers can
+    /// look up demonstrated per-PID idle without a second enumeration.
     pub fn spawn(
         app: AppHandle,
         provider: Arc<dyn SystemProvider>,
         config: SamplerConfig,
         history: Option<Arc<HistoryStore>>,
+        idle: Option<Arc<Mutex<IdleTracker>>>,
     ) -> SamplerHandle {
         let (tx, rx) = mpsc::channel::<()>();
         let join = thread::Builder::new()
             .name("sefiram-sampler".into())
-            .spawn(move || sampler_loop(app, provider, config, rx, history))
+            .spawn(move || sampler_loop(app, provider, config, rx, history, idle))
             .expect("sampler thread spawn failed");
         SamplerHandle {
             shutdown_tx: tx,
@@ -179,6 +192,7 @@ impl Sampler {
         config: SamplerConfig,
         is_hidden: F,
         history: Option<Arc<HistoryStore>>,
+        idle: Option<Arc<Mutex<IdleTracker>>>,
     ) -> SamplerHandle
     where
         F: Fn(&AppHandle) -> bool + Send + 'static,
@@ -186,7 +200,9 @@ impl Sampler {
         let (tx, rx) = mpsc::channel::<()>();
         let join = thread::Builder::new()
             .name("sefiram-sampler-test".into())
-            .spawn(move || sampler_loop_with_hidden(app, provider, config, rx, is_hidden, history))
+            .spawn(move || {
+                sampler_loop_with_hidden(app, provider, config, rx, is_hidden, history, idle)
+            })
             .expect("sampler thread spawn failed");
         SamplerHandle {
             shutdown_tx: tx,
@@ -244,8 +260,17 @@ fn sampler_loop(
     config: SamplerConfig,
     shutdown: mpsc::Receiver<()>,
     history: Option<Arc<HistoryStore>>,
+    idle: Option<Arc<Mutex<IdleTracker>>>,
 ) {
-    sampler_loop_with_hidden(app, provider, config, shutdown, is_window_hidden, history);
+    sampler_loop_with_hidden(
+        app,
+        provider,
+        config,
+        shutdown,
+        is_window_hidden,
+        history,
+        idle,
+    );
 }
 
 fn sampler_loop_with_hidden<F>(
@@ -255,6 +280,7 @@ fn sampler_loop_with_hidden<F>(
     shutdown: mpsc::Receiver<()>,
     is_hidden: F,
     history: Option<Arc<HistoryStore>>,
+    idle: Option<Arc<Mutex<IdleTracker>>>,
 ) where
     F: Fn(&AppHandle) -> bool,
 {
@@ -303,6 +329,12 @@ fn sampler_loop_with_hidden<F>(
         if now.duration_since(last_process) >= proc_interval {
             match provider.enumerate_processes() {
                 Ok(processes) => {
+                    // Feed the same batch into per-PID idle tracking (plan
+                    // P4-T1). A tracker failure is impossible (plain data),
+                    // but a missing tracker just means no consumer — skip.
+                    if let Some(tracker) = &idle {
+                        tracker.lock().observe(&processes, Instant::now());
+                    }
                     if let Err(err) = app.emit(PROCESS_EVENT, &processes) {
                         tracing::warn!(error = %err, "failed to emit process://snapshot");
                     }

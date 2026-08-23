@@ -7,4 +7,5 @@
 
 pub mod cpu;
 pub mod history;
+pub mod idle;
 pub mod sampler;

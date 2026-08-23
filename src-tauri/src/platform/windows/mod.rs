@@ -105,6 +105,11 @@ use super::SystemProvider;
 mod pdh;
 use self::pdh::sample_memory_counters;
 
+mod input;
+pub(crate) use self::input::{
+    foreground_pid as os_foreground_pid, user_idle_millis as os_user_idle_millis,
+};
+
 mod process;
 pub(crate) use self::process::trim_working_set;
 
@@ -650,18 +655,19 @@ impl SystemProvider for WindowsProvider {
         })
     }
 
-    /// STUB (temporary scaffolding): implemented by **plan P1-T6**
-    /// (foreground window tracking). `None` is the trait's honest
-    /// "cannot be determined" answer, so the placeholder is contract-clean.
+    /// Foreground window's process id (plan P4-T1, spec Section 12) via
+    /// [`self::input`]: `GetForegroundWindow` +
+    /// `GetWindowThreadProcessId`. `None` stays the trait's honest
+    /// "cannot be determined" answer for a null window or a pid-0 sentinel.
     fn foreground_pid(&self) -> Option<u32> {
-        None
+        os_foreground_pid()
     }
 
-    /// STUB (temporary scaffolding): implemented by **plan P1-T6**
-    /// (last-input-event tracking). Returns 0 until then; consumers see the
-    /// placeholder only because no other provider method is wired either.
+    /// Milliseconds since last user input (plan P4-T1, spec Section 12) via
+    /// [`self::input`]: `GetLastInputInfo` vs `GetTickCount`, wraparound-safe
+    /// delta; a failed read fails closed as `0` ("possibly active").
     fn user_idle_millis(&self) -> u64 {
-        0
+        os_user_idle_millis()
     }
 
     /// Working-set trim primitive (plan P3-T2): implemented in
