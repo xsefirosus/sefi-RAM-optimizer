@@ -9,13 +9,21 @@
 //! When the main window is hidden (minimized or not visible, tray-only)
 //! both tiers drop to their slowest values (5s / 10s) to honor the
 //! "reduce to slowest tier when window hidden" requirement.
+//!
+//! Since plan P2-T7 every successful memory snapshot is also fed into the
+//! three-tier [`HistoryStore`] (see `history_sample_from_snapshot`), so the
+//! chart command layer can answer range queries without any frontend polling.
 
 use std::sync::{mpsc, Arc};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::intelligence::pressure::{classify, PressureInputs};
+use crate::monitor::history::HistorySample;
+use crate::monitor::history::HistoryStore;
+use crate::platform::types::MemorySnapshot;
 use crate::platform::SystemProvider;
 
 /// Tauri event name for system-wide memory snapshots.
@@ -140,15 +148,20 @@ impl Sampler {
     /// The loop owns `provider` and `app` and emits Tauri events at tiered
     /// cadences. It checks window visibility every iteration and drops to the
     /// slowest tier when hidden (no frontend polling — polling lives here).
+    ///
+    /// When `history` is `Some`, every successful memory snapshot is also fed
+    /// into the [`HistoryStore`] (plan P2-T7) so the chart layers can query
+    /// the three-tier window without ever polling the frontend.
     pub fn spawn(
         app: AppHandle,
         provider: Arc<dyn SystemProvider>,
         config: SamplerConfig,
+        history: Option<Arc<HistoryStore>>,
     ) -> SamplerHandle {
         let (tx, rx) = mpsc::channel::<()>();
         let join = thread::Builder::new()
             .name("sefiram-sampler".into())
-            .spawn(move || sampler_loop(app, provider, config, rx))
+            .spawn(move || sampler_loop(app, provider, config, rx, history))
             .expect("sampler thread spawn failed");
         SamplerHandle {
             shutdown_tx: tx,
@@ -165,6 +178,7 @@ impl Sampler {
         provider: Arc<dyn SystemProvider>,
         config: SamplerConfig,
         is_hidden: F,
+        history: Option<Arc<HistoryStore>>,
     ) -> SamplerHandle
     where
         F: Fn(&AppHandle) -> bool + Send + 'static,
@@ -172,7 +186,7 @@ impl Sampler {
         let (tx, rx) = mpsc::channel::<()>();
         let join = thread::Builder::new()
             .name("sefiram-sampler-test".into())
-            .spawn(move || sampler_loop_with_hidden(app, provider, config, rx, is_hidden))
+            .spawn(move || sampler_loop_with_hidden(app, provider, config, rx, is_hidden, history))
             .expect("sampler thread spawn failed");
         SamplerHandle {
             shutdown_tx: tx,
@@ -194,13 +208,66 @@ fn is_window_hidden(app: &AppHandle) -> bool {
     }
 }
 
+/// Wall-clock epoch milliseconds (0 fallback only disables nothing here —
+/// a sample stamped 0 would simply age out of the rings; the clock is sane
+/// on every real host).
+fn epoch_ms_now() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(0))
+        .unwrap_or(0)
+}
+
+/// Map a memory snapshot onto a history sample (pure, unit-tested).
+///
+/// Pressure is classified per spec Section 8 over the axes that are honestly
+/// known at this point: absolute available MiB, the commit ratio, and — until
+/// per-process aggregation lands — the documented `used / total` working-set
+/// proxy from [`PressureInputs`]'s contract. The two paging-rate axes stay
+/// `None`: the sustained rolling window does not exist in this layer yet, and
+/// absence must never be read as zero.
+fn history_sample_from_snapshot(snapshot: &MemorySnapshot, ts_ms: u64) -> HistorySample {
+    const BYTES_PER_MIB: u64 = 1024 * 1024;
+    let available_mb = snapshot.available_physical_bytes / BYTES_PER_MIB;
+    // A zero commit limit makes the ratio undefined; a non-finite sentinel is
+    // exactly how `classify` encodes "no evidence on this axis".
+    let commit_ratio = if snapshot.commit_limit_bytes == 0 {
+        f64::NAN
+    } else {
+        snapshot.commit_usage_bytes as f64 / snapshot.commit_limit_bytes as f64
+    };
+    let working_set_pressure = if snapshot.total_physical_bytes == 0 {
+        f64::NAN
+    } else {
+        snapshot.used_physical_bytes as f64 / snapshot.total_physical_bytes as f64
+    };
+    HistorySample {
+        ts_ms,
+        used_physical_bytes: snapshot.used_physical_bytes,
+        available_physical_bytes: snapshot.available_physical_bytes,
+        commit_usage_bytes: snapshot.commit_usage_bytes,
+        pagefile_usage_percentage: snapshot.pagefile_usage_percentage,
+        pressure: classify(&PressureInputs {
+            available_mb,
+            commit_ratio,
+            sustained_pages_in_per_sec: None,
+            hard_faults_per_sec: None,
+            working_set_pressure,
+        }),
+        // Per-process attribution joins the memory and process tiers later
+        // (top-5 rule); empty means "no attribution recorded", never a guess.
+        top_processes: Vec::new(),
+    }
+}
+
 fn sampler_loop(
     app: AppHandle,
     provider: Arc<dyn SystemProvider>,
     config: SamplerConfig,
     shutdown: mpsc::Receiver<()>,
+    history: Option<Arc<HistoryStore>>,
 ) {
-    sampler_loop_with_hidden(app, provider, config, shutdown, is_window_hidden);
+    sampler_loop_with_hidden(app, provider, config, shutdown, is_window_hidden, history);
 }
 
 fn sampler_loop_with_hidden<F>(
@@ -209,6 +276,7 @@ fn sampler_loop_with_hidden<F>(
     config: SamplerConfig,
     shutdown: mpsc::Receiver<()>,
     is_hidden: F,
+    history: Option<Arc<HistoryStore>>,
 ) where
     F: Fn(&AppHandle) -> bool,
 {
@@ -235,6 +303,16 @@ fn sampler_loop_with_hidden<F>(
                 Ok(snapshot) => {
                     if let Err(err) = app.emit(MEMORY_EVENT, &snapshot) {
                         tracing::warn!(error = %err, "failed to emit memory://snapshot");
+                    }
+                    // Feed the three-tier history store (plan P2-T7). A store
+                    // failure is logged and never breaks the sampling loop —
+                    // live tiles keep working even if persistence degrades.
+                    if let Some(store) = &history {
+                        let ts_ms = epoch_ms_now();
+                        let sample = history_sample_from_snapshot(&snapshot, ts_ms);
+                        if let Err(err) = store.push_sample(sample) {
+                            tracing::warn!(error = %err, "failed to record history sample");
+                        }
                     }
                 }
                 Err(err) => {
@@ -434,5 +512,171 @@ mod tests {
             assert!(mem.as_millis() > 0);
             assert!(proc_.as_millis() > 0);
         }
+    }
+
+    // ── P2-T7: memory snapshot → history sample mapping ─────────────────
+
+    use crate::intelligence::pressure::PressureLevel;
+    use crate::intelligence::thresholds::{
+        PRESSURE_AVAILABLE_MB_CRITICAL, PRESSURE_AVAILABLE_MB_HIGH, PRESSURE_AVAILABLE_MB_MODERATE,
+    };
+
+    const MIB: u64 = 1024 * 1024;
+
+    fn snap(
+        available_bytes: u64,
+        total_bytes: u64,
+        commit_used: u64,
+        commit_limit: u64,
+    ) -> MemorySnapshot {
+        MemorySnapshot {
+            total_physical_bytes: total_bytes,
+            used_physical_bytes: total_bytes - available_bytes,
+            available_physical_bytes: available_bytes,
+            free_physical_bytes: None,
+            active_bytes: None,
+            standby_bytes: None,
+            modified_bytes: None,
+            zeroed_bytes: None,
+            commit_usage_bytes: commit_used,
+            commit_limit_bytes: commit_limit,
+            commit_percentage: None,
+            pagefile_usage_percentage: Some(12.5),
+            paged_pool_bytes: None,
+            nonpaged_pool_bytes: None,
+            system_cache_bytes: None,
+            page_faults_per_sec: None,
+            hard_page_faults_per_sec: None,
+        }
+    }
+
+    #[test]
+    fn snapshot_mapping_carries_metrics_verbatim() {
+        let snapshot = snap(
+            6 * 1024 * MIB,
+            16 * 1024 * MIB,
+            8 * 1024 * MIB,
+            20 * 1024 * MIB,
+        );
+        let sample = history_sample_from_snapshot(&snapshot, 1_700_000_040_000);
+        assert_eq!(sample.ts_ms, 1_700_000_040_000);
+        assert_eq!(sample.used_physical_bytes, 10 * 1024 * MIB);
+        assert_eq!(sample.available_physical_bytes, 6 * 1024 * MIB);
+        assert_eq!(sample.commit_usage_bytes, 8 * 1024 * MIB);
+        assert_eq!(sample.pagefile_usage_percentage, Some(12.5));
+        assert!(
+            sample.top_processes.is_empty(),
+            "no attribution until the process-tier join lands"
+        );
+    }
+
+    #[test]
+    fn snapshot_mapping_classifies_pressure_from_available_axis() {
+        // NOTE on fixtures: the working-set proxy is `used / total`, so it
+        // mechanically rises as available memory falls. To exercise one
+        // available-MiB band per case, the host total is sized so the proxy
+        // stays under its own LOW band (0.55) and the named axis wins alone;
+        // the last case shows worst-axis-wins without changing the verdict.
+
+        // Comfortable headroom on every known axis → Normal.
+        let calm = snap(
+            12 * 1024 * MIB,
+            16 * 1024 * MIB,
+            1024 * MIB,
+            32 * 1024 * MIB,
+        );
+        assert_eq!(
+            history_sample_from_snapshot(&calm, 0).pressure,
+            PressureLevel::Normal
+        );
+
+        // Available just inside the MODERATE band (2047 ≤ 2048), proxy ≈ 0.50
+        // on a 4-GiB fixture host, commit healthy → Moderate alone.
+        let moderate = snap(
+            PRESSURE_AVAILABLE_MB_MODERATE * MIB - MIB,
+            4 * 1024 * MIB,
+            1024 * MIB,
+            8 * 1024 * MIB,
+        );
+        assert_eq!(
+            history_sample_from_snapshot(&moderate, 0).pressure,
+            PressureLevel::Moderate
+        );
+
+        // Available just inside the HIGH band (1023 ≤ 1024), proxy ≈ 0.50 on
+        // a 2-GiB fixture host → High alone.
+        let high = snap(
+            PRESSURE_AVAILABLE_MB_HIGH * MIB - MIB,
+            2 * 1024 * MIB,
+            256 * MIB,
+            4 * 1024 * MIB,
+        );
+        assert_eq!(
+            history_sample_from_snapshot(&high, 0).pressure,
+            PressureLevel::High
+        );
+
+        // Exactly at the CRITICAL ceiling (512): available forces Critical
+        // outright; the proxy (≈ 0.75 here) only reaches Moderate and cannot
+        // mask or override the verdict.
+        let critical = snap(
+            PRESSURE_AVAILABLE_MB_CRITICAL * MIB,
+            2 * 1024 * MIB,
+            256 * MIB,
+            4 * 1024 * MIB,
+        );
+        assert_eq!(
+            history_sample_from_snapshot(&critical, 0).pressure,
+            PressureLevel::Critical
+        );
+    }
+
+    #[test]
+    fn snapshot_mapping_zero_commit_limit_is_no_evidence_not_zero() {
+        // Zero limit → undefined ratio (NaN sentinel). The commit axis must be
+        // skipped by classify, not silently read as a perfect 0.0 ratio; the
+        // result here is driven by the comfortable available-MiB axis alone.
+        let degenerate = snap(8 * 1024 * MIB, 16 * 1024 * MIB, 4 * 1024 * MIB, 0);
+        let sample = history_sample_from_snapshot(&degenerate, 0);
+        assert_eq!(sample.pressure, PressureLevel::Normal);
+    }
+
+    #[test]
+    fn mapped_samples_are_accepted_by_the_history_store_boundary() {
+        // End-to-end through real store machinery: sanitize + tier fan-out +
+        // range query all accept what the mapping produces.
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "sefiram-sampler-hist-{}-{nanos}-{n}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+
+        let store = Arc::new(
+            crate::monitor::history::HistoryStore::open(dir.join("history.sqlite")).expect("open"),
+        );
+        let sample = history_sample_from_snapshot(
+            &snap(
+                6 * 1024 * MIB,
+                16 * 1024 * MIB,
+                8 * 1024 * MIB,
+                20 * 1024 * MIB,
+            ),
+            1_700_000_040_000,
+        );
+        store.push_sample(sample).expect("push");
+        let view = store.range(300).expect("range");
+        assert_eq!(view.points.len(), 1);
+        assert!(
+            view.points[0].top_processes.is_empty(),
+            "boundary must not invent attribution"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

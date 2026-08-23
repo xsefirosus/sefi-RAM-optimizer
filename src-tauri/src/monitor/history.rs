@@ -27,8 +27,8 @@
 //! Production paths in this module contain no `unwrap`/`expect`/panicking
 //! index; every failure surfaces as [`HistoryError`].
 //!
-//! Not wired into the sampler yet (plan P2-T7 owns the wiring and the JSON
-//! wire shapes for the chart layer).
+//! Wired since plan P2-T7: the sampler feeds every memory snapshot in, and
+//! `src/commands.rs` exposes the JSON wire shapes for the chart layer.
 
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
