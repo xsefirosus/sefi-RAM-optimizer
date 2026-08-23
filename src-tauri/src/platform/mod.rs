@@ -13,6 +13,7 @@
 
 pub mod error;
 pub mod handle;
+pub mod mock;
 pub mod types;
 
 /// Windows implementation of [`SystemProvider`] (plan P1-T4 onward).
