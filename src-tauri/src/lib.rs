@@ -48,12 +48,34 @@ pub fn run() {
             commands::optimize_manual,
             commands::optimize_smart,
             commands::get_health_summary,
-            commands::get_growth_verdicts
+            commands::get_growth_verdicts,
+            commands::get_settings,
+            commands::set_settings
         ])
         .setup(|app| {
+            // Settings (plan P5-T3, spec Section 23): opened FIRST so the
+            // tray flags and sampler cadence initialize from persisted
+            // values. Startup-fails-loud on an unusable data dir like the
+            // sibling stores; file contents degrade gracefully per the
+            // settings module contract (unknown version → defaults).
+            let data_dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&data_dir)?;
+            let settings_store = Arc::new(
+                persistence::SettingsStore::open(data_dir.join("settings.json"))
+                    .map_err(|err| format!("failed to open settings store: {err}"))?,
+            );
+            let shared_settings: persistence::SharedSettings =
+                Arc::new(parking_lot::RwLock::new(settings_store.load().map_err(
+                    |err| format!("failed to load settings from {:?}: {err}", data_dir),
+                )?));
+            app.manage(Arc::clone(&settings_store));
+            app.manage(Arc::clone(&shared_settings));
+
             // Tray state (P5-T1): must precede sampler and menu construction so the
-            // throttled tooltip and CloseRequested handler can read it.
+            // throttled tooltip and CloseRequested handler can read it. P5-T3:
+            // seeded from persisted settings (minimize-to-tray / start-with-Windows).
             let tray_state = Arc::new(TrayState::new(Arc::new(SystemClock)));
+            tray_state.apply_settings(&shared_settings.read());
             app.manage(Arc::clone(&tray_state));
 
             // Single SystemProvider behind the trait seam — real on Windows,
@@ -70,8 +92,6 @@ pub fn run() {
             // App data dir + the three JSON stores of the optimization layer.
             // Failures to open are startup failures on purpose: an unwritable
             // data dir means every persistence feature would be a silent lie.
-            let data_dir = app.path().app_data_dir()?;
-            std::fs::create_dir_all(&data_dir)?;
             let history = Arc::new(HistoryStore::open(data_dir.join("history.sqlite")).map_err(
                 |err| format!("failed to open history database at {:?}: {err}", data_dir),
             )?);
@@ -204,10 +224,19 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                // P5-T3: persisted settings are the authority for
+                // minimize-to-tray; the tray atomics remain the fallback
+                // mirror when settings state is absent.
                 let minimize = window
                     .app_handle()
-                    .try_state::<Arc<TrayState>>()
-                    .map(|s| s.minimize_to_tray_enabled())
+                    .try_state::<persistence::SharedSettings>()
+                    .map(|s| s.read().minimize_to_tray)
+                    .or_else(|| {
+                        window
+                            .app_handle()
+                            .try_state::<Arc<TrayState>>()
+                            .map(|s| s.minimize_to_tray_enabled())
+                    })
                     .unwrap_or(false);
                 if minimize {
                     let _ = window.hide();

@@ -10,7 +10,16 @@
 //!
 //! [`exclusions`] implements the [`crate::optimize::safety::ExclusionSet`]
 //! seam (spec Section 19 user exclusions) so the single gate consumes it.
+//!
+//! [`settings`] (plan P5-T3, spec Section 23) is the versioned preferences
+//! store. It deliberately diverges from the loud-corrupt rule above: a
+//! broken settings file degrades to defaults with a warning instead of
+//! failing startup — settings carry no safety intent (module docs explain).
 
 pub mod exclusions;
+pub mod settings;
 
 pub use self::exclusions::{ExclusionEntry, ExclusionStore, ExclusionStoreError};
+pub use self::settings::{
+    Settings, SettingsStore, SettingsStoreError, SharedSettings, ThemeSetting, SCHEMA_VERSION,
+};

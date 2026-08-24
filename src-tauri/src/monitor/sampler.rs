@@ -32,6 +32,7 @@ use crate::monitor::growth_tracker::GrowthTracker;
 use crate::monitor::history::HistorySample;
 use crate::monitor::history::HistoryStore;
 use crate::monitor::idle::IdleTracker;
+use crate::persistence::settings::Settings;
 use crate::platform::types::MemorySnapshot;
 use crate::platform::SystemProvider;
 
@@ -249,6 +250,38 @@ fn is_window_hidden(app: &AppHandle) -> bool {
     }
 }
 
+/// Pure core of the P5-T3 per-tick configuration read: overlay persisted
+/// settings onto the spawn-time base config.
+///
+/// * No managed settings (tests/headless) → base untouched.
+/// * A setting interval that passes its tier validation wins; an invalid
+///   value falls back to the base interval (defense in depth — values are
+///   already clamped at load/save, but this seam never trusts that).
+pub(crate) fn current_config(base: SamplerConfig, settings: Option<&Settings>) -> SamplerConfig {
+    let Some(settings) = settings else {
+        return base;
+    };
+    SamplerConfig {
+        memory_interval: if SamplerConfig::is_valid_memory_ms(settings.memory_poll_interval_ms) {
+            Duration::from_millis(settings.memory_poll_interval_ms)
+        } else {
+            base.memory_interval
+        },
+        process_interval: if SamplerConfig::is_valid_process_ms(settings.process_poll_interval_ms) {
+            Duration::from_millis(settings.process_poll_interval_ms)
+        } else {
+            base.process_interval
+        },
+    }
+}
+
+/// Read the shared settings snapshot best-effort (missing state = None so
+/// [`current_config`] falls back to the spawn-time base).
+fn shared_settings(app: &AppHandle) -> Option<Settings> {
+    app.try_state::<crate::persistence::SharedSettings>()
+        .map(|shared| shared.read().clone())
+}
+
 /// Wall-clock epoch milliseconds (0 fallback only disables nothing here —
 /// a sample stamped 0 would simply age out of the rings; the clock is sane
 /// on every real host).
@@ -339,7 +372,11 @@ fn sampler_loop_with_hidden<F>(
         }
 
         let hidden = is_hidden(&app);
-        let (mem_interval, proc_interval) = config.effective(hidden);
+        // P5-T3: poll intervals are read from persisted settings EVERY tick
+        // so a settings change takes effect without a restart. Hidden still
+        // forces the slowest tiers regardless (spec Section 5).
+        let active_config = current_config(config, shared_settings(&app).as_ref());
+        let (mem_interval, proc_interval) = active_config.effective(hidden);
         let now = Instant::now();
 
         // P5-T1: tray pause flag — best-effort, never panics, missing state = not paused.
@@ -410,7 +447,16 @@ fn sampler_loop_with_hidden<F>(
                         if let Some(manager) =
                             app.try_state::<std::sync::Arc<crate::notify::NotificationManager>>()
                         {
-                            manager.notify_pressure(&snapshot, kind, sustained_secs);
+                            // P5-T3: per-type enable from settings (spec
+                            // Section 23 Notifications group). Missing state
+                            // = enabled (tests/headless keep notifying).
+                            let allowed = app
+                                .try_state::<crate::persistence::SharedSettings>()
+                                .map(|s| s.read().notification_enabled(kind))
+                                .unwrap_or(true);
+                            if allowed {
+                                manager.notify_pressure(&snapshot, kind, sustained_secs);
+                            }
                         }
                     }
                     // Track the HIGH+ entry instant for the "for N seconds"
@@ -450,8 +496,19 @@ fn sampler_loop_with_hidden<F>(
                         if let Some(manager) =
                             app.try_state::<std::sync::Arc<crate::notify::NotificationManager>>()
                         {
-                            let flagged = growth_store.lock().flagged();
-                            manager.notify_growth(&flagged);
+                            // P5-T3: growth toasts honor their per-type flag.
+                            let allowed = app
+                                .try_state::<crate::persistence::SharedSettings>()
+                                .map(|s| {
+                                    s.read().notification_enabled(
+                                        crate::notify::NotificationKind::AbnormalGrowth,
+                                    )
+                                })
+                                .unwrap_or(true);
+                            if allowed {
+                                let flagged = growth_store.lock().flagged();
+                                manager.notify_growth(&flagged);
+                            }
                         }
                     }
                     if let Err(err) = app.emit(PROCESS_EVENT, &processes) {
@@ -629,6 +686,57 @@ mod tests {
         assert!(snapshot.total_physical_bytes > 0);
         let procs = provider.enumerate_processes().expect("mock procs");
         assert!(!procs.is_empty());
+    }
+
+    // ── P5-T3: settings-driven per-tick intervals ───────────────────────────
+
+    #[test]
+    fn current_config_without_settings_returns_base() {
+        let base = SamplerConfig::new(500, 10_000).expect("valid base");
+        assert_eq!(current_config(base, None), base, "no state = no overlay");
+    }
+
+    #[test]
+    fn current_config_overrides_intervals_from_settings() {
+        let base = SamplerConfig::default();
+        let settings = Settings {
+            memory_poll_interval_ms: 500,
+            process_poll_interval_ms: 10_000,
+            ..Settings::default()
+        };
+        let active = current_config(base, Some(&settings));
+        assert_eq!(active.memory_interval, Duration::from_millis(500));
+        assert_eq!(active.process_interval, Duration::from_millis(10_000));
+
+        // And a different valid pair overlays independently per tier.
+        let other = Settings {
+            memory_poll_interval_ms: 5_000,
+            process_poll_interval_ms: 2_000,
+            ..Settings::default()
+        };
+        let active = current_config(base, Some(&other));
+        assert_eq!(active.memory_interval, Duration::from_millis(5_000));
+        assert_eq!(active.process_interval, Duration::from_millis(2_000));
+    }
+
+    #[test]
+    fn current_config_falls_back_per_tier_on_invalid_values() {
+        let base = SamplerConfig::default(); // 1s / 3s
+        let settings = Settings {
+            memory_poll_interval_ms: 750,    // not an allowed memory tier
+            process_poll_interval_ms: 3_000, // valid
+            ..Settings::default()
+        };
+        let active = current_config(base, Some(&settings));
+        assert_eq!(
+            active.memory_interval, base.memory_interval,
+            "invalid memory tier falls back to base"
+        );
+        assert_eq!(
+            active.process_interval,
+            Duration::from_millis(3_000),
+            "valid process tier still honored"
+        );
     }
 
     // Non-trivial logic ships with its check: the sampler loop's tier switch

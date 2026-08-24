@@ -799,6 +799,53 @@ pub const NOTIFY_COOLDOWN_IGNORE_SECS: u64 = 60 * 60;
 /// sites); stored here as the max sentinel for documentation completeness.
 pub const NOTIFY_COOLDOWN_DONT_SHOW_AGAIN_SENTINEL_SECS: u64 = u64::MAX;
 
+// ── Settings bounds (spec Section 23, plan P5-T3) ────────────────────────────
+///
+/// User-editable settings are clamped into these bounds at EVERY load and
+/// save (`persistence::settings::Settings::clamped`), so a hand-edited or
+/// stale file can never push an engine outside the ranges its tuning was
+/// validated against. Each bound derives from an existing constant rather
+/// than a fresh literal so the settings surface cannot drift from what the
+/// engines actually honor.
+
+/// Minimum history retention (secs) a user may configure = the shortest
+/// chart window; shorter would hide the very data the dashboard renders.
+pub const SETTINGS_HISTORY_RETENTION_MIN_SECS: u64 = HISTORY_TIER1_DURATION_SECS;
+
+/// Maximum history retention (secs) = the Tier-3 SQLite window; retention
+/// past 24 h requests data history.rs already prunes, so it would be a lie.
+pub const SETTINGS_HISTORY_RETENTION_MAX_SECS: u64 = HISTORY_TIER3_DURATION_SECS;
+
+/// Minimum Smart Optimize required-idle duration (secs): 0 opts every
+/// background process in as soon as demonstrated-idle tracking observes it.
+pub const SETTINGS_SMART_MIN_IDLE_MIN_SECS: u64 = 0;
+
+/// Maximum Smart Optimize required-idle duration (secs) = the ranking
+/// saturation point; demanding more demonstrated idle than
+/// [`CANDIDATE_NORM_IDLE_SECS`] changes no ranking decision, ever.
+///
+/// [`CANDIDATE_NORM_IDLE_SECS`]: crate::intelligence::thresholds::CANDIDATE_NORM_IDLE_SECS
+pub const SETTINGS_SMART_MIN_IDLE_MAX_SECS: u64 = CANDIDATE_NORM_IDLE_SECS;
+
+/// Minimum Smart Optimize memory threshold (MB): 0 would make the threshold
+/// meaningless (every rankable process passes), so the floor is 1 MB.
+pub const SETTINGS_SMART_MEMORY_THRESHOLD_MIN_MB: u64 = 1;
+
+/// Maximum Smart Optimize memory threshold (MB) = 1 GiB expressed in MB; a
+/// threshold above the largest sensible single-process trim target would
+/// silently disable Smart Optimize instead of the explicit enable flag.
+pub const SETTINGS_SMART_MEMORY_THRESHOLD_MAX_MB: u64 = BYTES_PER_GB / BYTES_PER_MB;
+
+/// Minimum optimization cooldown (secs) = the post-optimization freeze;
+/// cooling down faster than the analyzer measurement freeze would let a new
+/// run overlap the previous run's T+30 s window.
+pub const SETTINGS_SMART_COOLDOWN_MIN_SECS: u64 = COOLDOWN_POST_OPTIMIZATION_FREEZE_SECS;
+
+/// Maximum optimization cooldown (secs) = six times the global default
+/// (one hour); silencing Smart Optimize longer than that is a disable, not
+/// a cooldown, and belongs on the enable flag instead.
+pub const SETTINGS_SMART_COOLDOWN_MAX_SECS: u64 = 6 * COOLDOWN_GLOBAL_SECS;
+
 // ── Tray (spec Section 20) ────────────────────────────────────────────────────
 
 /// Minimum interval (seconds) between `TrayIconBuilder` tooltip/icon updates

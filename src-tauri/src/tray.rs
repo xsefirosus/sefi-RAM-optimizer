@@ -300,6 +300,20 @@ impl TrayState {
         self.minimize_to_tray.load(Ordering::Relaxed)
     }
 
+    /// P5-T3: mirror persisted settings onto the fast atomic flags. Called
+    /// once at startup from `lib.rs` and after every successful settings
+    /// save, so the tray menu checkmarks and the `CloseRequested` behavior
+    /// always agree with the durable [`Settings`](crate::persistence::Settings)
+    /// authority.
+    pub fn apply_settings(&self, settings: &crate::persistence::Settings) {
+        self.minimize_to_tray
+            .store(settings.minimize_to_tray, Ordering::Relaxed);
+        // "Start with Windows" mirrors the preference; the registry itself is
+        // owned by tauri-plugin-autostart and applied by plan P5-T4.
+        self.autostart_enabled
+            .store(settings.start_with_windows, Ordering::Relaxed);
+    }
+
     pub fn toggle_minimize_to_tray(&self) -> bool {
         let prev = self.minimize_to_tray.fetch_xor(true, Ordering::Relaxed);
         !prev
@@ -647,6 +661,11 @@ fn handle_menu_event(app_handle: &AppHandle<Wry>, app_for_state: &AppHandle<Wry>
                 if let Some(handles) = state.handles.lock().as_ref() {
                     let _ = handles.minimize_item.set_checked(now_enabled);
                 }
+                // P5-T3: persist through the settings store so the choice
+                // survives restart; TrayState stays the fast mirror.
+                crate::commands::update_shared_settings(app_handle, |settings| {
+                    settings.minimize_to_tray = now_enabled;
+                });
                 tracing::info!(
                     minimize_to_tray = now_enabled,
                     "tray minimize-to-tray toggled"
@@ -692,6 +711,12 @@ fn handle_menu_event(app_handle: &AppHandle<Wry>, app_for_state: &AppHandle<Wry>
                     if let Some(handles) = state.handles.lock().as_ref() {
                         let _ = handles.autostart_item.set_checked(desired);
                     }
+                    // P5-T3: persist the preference only after the plugin
+                    // succeeded (or is absent), so settings never lie about
+                    // the registry. Registry application itself lands P5-T4.
+                    crate::commands::update_shared_settings(app_handle, move |settings| {
+                        settings.start_with_windows = desired;
+                    });
                 }
             }
         }
@@ -972,6 +997,34 @@ mod tests {
         assert!(!state.is_autostart_enabled());
         assert!(state.toggle_autostart());
         assert!(state.is_autostart_enabled());
+    }
+
+    #[test]
+    fn apply_settings_mirrors_persisted_flags() {
+        let clock = Arc::new(ManualClock::new(0));
+        let state = TrayState::with_clock(clock);
+        // Historical defaults before any settings exist.
+        assert!(state.minimize_to_tray_enabled());
+        assert!(!state.is_autostart_enabled());
+
+        // P5-T3: persisted settings overwrite both flags in one call.
+        let settings = crate::persistence::Settings {
+            minimize_to_tray: false,
+            start_with_windows: true,
+            ..crate::persistence::Settings::default()
+        };
+        state.apply_settings(&settings);
+        assert!(!state.minimize_to_tray_enabled());
+        assert!(state.is_autostart_enabled());
+
+        // Unrelated fields do not leak into tray state.
+        let themed = crate::persistence::Settings {
+            theme: crate::persistence::ThemeSetting::Light,
+            ..settings
+        };
+        state.apply_settings(&themed);
+        assert!(!state.is_paused(), "pause is session-only, not a setting");
+        assert!(!state.is_smart_enabled(), "smart stays session-toggled");
     }
 
     #[test]

@@ -24,10 +24,13 @@ use crate::intelligence::health::{
 use crate::intelligence::pressure::{classify, inputs_from_snapshot, PressureRing, PressureSample};
 use crate::monitor::growth_tracker::GrowthTracker;
 use crate::monitor::history::HistoryStore;
+use crate::notify::NotificationKind;
 use crate::optimize::engine::{SmartContext, SmartEngine, SmartOutcome};
 use crate::optimize::{ManualRunOutcome, ManualRunner};
+use crate::persistence::settings::{Settings, SettingsStore, SharedSettings};
 use crate::platform::types::MemorySnapshot;
 use crate::platform::SystemProvider;
+use crate::tray::TrayState;
 
 /// One chart-ready history point. Values are the window mean in bytes
 /// (Tier-1 raw samples carry `mean == min == max`, so the live 5-minute view
@@ -138,10 +141,13 @@ pub async fn optimize_manual(
     .map_err(|err| format!("optimization task failed to complete: {err}"))?;
 
     // P5-T2: completion receipt. `Complete` covers zero-trim runs too — an
-    // honest "finished" beats silence; Busy/Err notify nothing.
+    // honest "finished" beats silence; Busy/Err notify nothing. P5-T3: the
+    // receipt honors its per-type enable flag from settings.
     if let Ok(ManualRunOutcome::Complete { report }) = &outcome {
         if let Some(manager) = app.try_state::<Arc<crate::notify::NotificationManager>>() {
-            manager.notify_optimization_done(report.sustained_recovered_bytes);
+            if optimization_done_enabled(&app) {
+                manager.notify_optimization_done(report.sustained_recovered_bytes);
+            }
         }
     }
     outcome
@@ -363,13 +369,96 @@ pub async fn optimize_smart(
     .await
     .map_err(|err| format!("smart optimization task failed to complete: {err}"))?;
 
-    // P5-T2: completion receipt (see optimize_manual).
+    // P5-T2: completion receipt (see optimize_manual). P5-T3: gated by the
+    // per-type enable flag.
     if let Ok(SmartOutcome::Complete { report, .. }) = &outcome {
         if let Some(manager) = app.try_state::<Arc<crate::notify::NotificationManager>>() {
-            manager.notify_optimization_done(report.sustained_recovered_bytes);
+            if optimization_done_enabled(&app) {
+                manager.notify_optimization_done(report.sustained_recovered_bytes);
+            }
         }
     }
     outcome
+}
+
+// ── Settings (plan P5-T3, spec Section 23) ───────────────────────────────────
+
+/// Pure core of `set_settings`: the trust-boundary validation pass. Numeric
+/// values clamp into their thresholds-derived ranges / tier sets; theme
+/// validity is enforced by serde at deserialization (an unknown tag fails
+/// the command before this runs — honest rejection at the boundary, unlike
+/// the file loader which degrades gracefully because a corrupt preference
+/// file must never take down startup).
+#[must_use]
+pub fn set_settings_seam(incoming: Settings) -> Settings {
+    incoming.clamped()
+}
+
+/// `get_settings()` — the current in-memory settings snapshot (camelCase
+/// wire; [`Settings`] doubles as its own payload like the platform types).
+#[tauri::command]
+pub fn get_settings(shared: State<'_, SharedSettings>) -> Settings {
+    shared.read().clone()
+}
+
+/// `set_settings(incoming)` — validate + clamp, persist durably, then swap
+/// the in-memory authority and live-apply the tray flags.
+///
+/// Failure ordering is deliberate: persistence happens FIRST, so a failed
+/// write leaves both memory and disk at the old value (the UI's state never
+/// diverges from what a restart would load). The autostart registry itself
+/// is applied by plan P5-T4; until then the flag persists as intent only.
+///
+/// # Errors
+/// A plain error string when the durable write fails (house seam shape).
+#[tauri::command]
+pub fn set_settings(
+    incoming: Settings,
+    shared: State<'_, SharedSettings>,
+    store: State<'_, Arc<SettingsStore>>,
+    tray: State<'_, Arc<TrayState>>,
+) -> Result<Settings, String> {
+    let next = set_settings_seam(incoming);
+    store
+        .persist(&next)
+        .map_err(|err| format!("failed to persist settings: {err}"))?;
+    *shared.write() = next.clone();
+    tray.apply_settings(&next);
+    Ok(next)
+}
+
+/// Apply one mutation to the shared settings: read → mutate → clamp →
+/// persist → swap. Returns the new snapshot so callers can mirror it into
+/// fast session state (tray atomics); `None` when the managed state is
+/// absent (tests/headless) or the durable write failed.
+pub fn update_shared_settings(
+    app: &AppHandle,
+    mutate: impl FnOnce(&mut Settings),
+) -> Option<Settings> {
+    let shared: SharedSettings = app.try_state::<SharedSettings>()?.inner().clone();
+    let store: Arc<SettingsStore> = app.try_state::<Arc<SettingsStore>>()?.inner().clone();
+
+    let mut next = shared.read().clone();
+    mutate(&mut next);
+    let next = next.clamped();
+    if let Err(err) = store.persist(&next) {
+        tracing::warn!(error = %err, "settings persist failed; keeping previous values");
+        return None;
+    }
+    *shared.write() = next.clone();
+    Some(next)
+}
+
+/// Whether the completion receipt may fire for this run (per-type enable,
+/// spec Section 23 Notifications group). Missing state = enabled so tests
+/// and headless runs keep their receipts.
+fn optimization_done_enabled(app: &AppHandle) -> bool {
+    app.try_state::<SharedSettings>()
+        .map(|s| {
+            s.read()
+                .notification_enabled(NotificationKind::OptimizationDone)
+        })
+        .unwrap_or(true)
 }
 
 #[cfg(test)]
@@ -700,6 +789,92 @@ mod tests {
         assert!(json.contains("\"pid\":42"), "{json}");
         assert!(json.contains("\"slopeMbPerMin\":"), "{json}");
         assert!(json.contains("\"r2\":"), "{json}");
+    }
+
+    // ── settings seam (P5-T3) ─────────────────────────────────────────────────
+
+    use crate::persistence::settings::ThemeSetting;
+
+    /// The set seam clamps out-of-range numerics into thresholds ranges and
+    /// leaves already-valid values bit-identical — the exact behavior the
+    /// `set_settings` command applies before persisting.
+    #[test]
+    fn set_settings_seam_clamps_invalid_values_into_threshold_ranges() {
+        let wild = Settings {
+            memory_poll_interval_ms: 750,      // tie → snaps down to 500
+            process_poll_interval_ms: 40_000,  // far above tiers → 10_000
+            history_retention_secs: 0,         // below min → 300
+            min_idle_duration_secs: u64::MAX,  // above max → 600
+            min_memory_threshold_mb: u64::MAX, // above max → 1024
+            cooldown_secs: 1,                  // below min → 60
+            ..Settings::default()
+        };
+        let clamped = set_settings_seam(wild);
+        assert_eq!(clamped.memory_poll_interval_ms, 500);
+        assert_eq!(clamped.process_poll_interval_ms, 10_000);
+        assert_eq!(
+            clamped.history_retention_secs,
+            crate::intelligence::thresholds::SETTINGS_HISTORY_RETENTION_MIN_SECS
+        );
+        assert_eq!(
+            clamped.min_idle_duration_secs,
+            crate::intelligence::thresholds::SETTINGS_SMART_MIN_IDLE_MAX_SECS
+        );
+        assert_eq!(
+            clamped.min_memory_threshold_mb,
+            crate::intelligence::thresholds::SETTINGS_SMART_MEMORY_THRESHOLD_MAX_MB
+        );
+        assert_eq!(
+            clamped.cooldown_secs,
+            crate::intelligence::thresholds::SETTINGS_SMART_COOLDOWN_MIN_SECS
+        );
+
+        // Valid input passes through unchanged.
+        let fine = Settings {
+            theme: ThemeSetting::Dark,
+            smart_enabled: true,
+            ..Settings::default()
+        };
+        assert_eq!(set_settings_seam(fine.clone()), fine);
+    }
+
+    /// get/set roundtrip through the pure seam + a real store: set(clamp)
+    /// output equals what a restart would reload from disk.
+    #[test]
+    fn set_seam_output_round_trips_through_store_restart() {
+        let dir = TempDir::new("settings-seam");
+        let store = SettingsStore::open(dir.0.join("settings.json")).expect("open");
+        let incoming = Settings {
+            theme: ThemeSetting::Light,
+            notify_abnormal_growth: false,
+            memory_poll_interval_ms: 2_000,
+            ..Settings::default()
+        };
+
+        let next = set_settings_seam(incoming.clone());
+        store.persist(&next).expect("persist");
+
+        // "Restart": fresh handle over the same path.
+        let reopened = SettingsStore::open(dir.0.join("settings.json")).expect("reopen");
+        assert_eq!(reopened.load().expect("reload"), next);
+        assert_eq!(next.theme, ThemeSetting::Light);
+        assert!(!next.notify_abnormal_growth);
+    }
+
+    #[test]
+    fn settings_wire_is_camel_case_over_the_command_seam() {
+        let wire = serde_json::to_string(&Settings::default()).expect("serialize");
+        for key in [
+            "\"startWithWindows\":",
+            "\"minimizeToTray\":",
+            "\"memoryPollIntervalMs\":",
+            "\"historyRetentionSecs\":",
+            "\"minIdleDurationSecs\":",
+            "\"notifyOptimizationDone\":",
+            "\"simulationMode\":",
+        ] {
+            assert!(wire.contains(key), "missing {key} in {wire}");
+        }
     }
 
     /// The wire seam passes a completed run through untouched and keeps
