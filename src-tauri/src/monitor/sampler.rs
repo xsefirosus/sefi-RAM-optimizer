@@ -328,6 +328,10 @@ fn sampler_loop_with_hidden<F>(
         .checked_sub(config.process_interval)
         .unwrap_or_else(Instant::now);
 
+    // P5-T2: instant the pressure most recently entered HIGH+ territory, for
+    // the "under high memory pressure for N seconds" notification phrasing.
+    let mut high_since_millis: Option<u64> = None;
+
     loop {
         // Non-blocking shutdown check — exit promptly without an extra sleep.
         if shutdown.try_recv().is_ok() {
@@ -375,9 +379,9 @@ fn sampler_loop_with_hidden<F>(
                     }
                     // Feed the Smart Optimize pressure ring (plan P4-T3) — same
                     // snapshot, same timestamp, keeps engine trigger honest.
+                    let inputs = pressure::inputs_from_snapshot(&snapshot);
+                    let level = classify(&inputs);
                     if let Some(ring) = &pressure {
-                        let inputs = pressure::inputs_from_snapshot(&snapshot);
-                        let level = classify(&inputs);
                         let mut guard = ring.lock();
                         guard.push_back((ts_ms, level));
                         let cutoff = ts_ms.saturating_sub(60_000);
@@ -395,6 +399,29 @@ fn sampler_loop_with_hidden<F>(
                     if let Some(latest_store) = &latest {
                         *latest_store.lock() = Some(snapshot.clone());
                     }
+                    // P5-T2: pressure notifications (spec Section 22). The
+                    // kind is chosen from the level; the manager's cooldowns
+                    // pace repeats, so asking every qualifying tick is safe.
+                    // Best-effort — no managed gate (tests/headless) = no-op.
+                    if let Some(kind) = crate::notify::NotificationKind::from_pressure_level(level)
+                    {
+                        let sustained_secs =
+                            high_since_millis.map(|since| ts_ms.saturating_sub(since) / 1000);
+                        if let Some(manager) =
+                            app.try_state::<std::sync::Arc<crate::notify::NotificationManager>>()
+                        {
+                            manager.notify_pressure(&snapshot, kind, sustained_secs);
+                        }
+                    }
+                    // Track the HIGH+ entry instant for the "for N seconds"
+                    // phrasing; any calmer reading resets it.
+                    high_since_millis = match level {
+                        crate::intelligence::pressure::PressureLevel::High
+                        | crate::intelligence::pressure::PressureLevel::Critical => {
+                            high_since_millis.or(Some(ts_ms))
+                        }
+                        _ => None,
+                    };
                 }
                 Err(err) => {
                     tracing::warn!(error = ?err, "memory_snapshot failed in sampler loop");
@@ -416,6 +443,16 @@ fn sampler_loop_with_hidden<F>(
                     if let Some(growth_store) = &growth {
                         let ts_ms = epoch_ms_now();
                         growth_store.lock().observe(&processes, ts_ms);
+                        // P5-T2: per-process abnormal-growth notifications
+                        // (spec Section 22). Regression runs only when the
+                        // gate is actually managed; the manager's 60-minute
+                        // per-process cooldown paces repeats. Best-effort.
+                        if let Some(manager) =
+                            app.try_state::<std::sync::Arc<crate::notify::NotificationManager>>()
+                        {
+                            let flagged = growth_store.lock().flagged();
+                            manager.notify_growth(&flagged);
+                        }
                     }
                     if let Err(err) = app.emit(PROCESS_EVENT, &processes) {
                         tracing::warn!(error = %err, "failed to emit process://snapshot");

@@ -2,6 +2,7 @@ pub mod clock;
 pub mod commands;
 pub mod intelligence;
 pub mod monitor;
+pub mod notify;
 pub mod optimize;
 pub mod persistence;
 pub mod platform;
@@ -39,6 +40,7 @@ fn greet(name: &str) -> String {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             greet,
@@ -92,6 +94,21 @@ pub fn run() {
                 )
                 .map_err(|err| format!("failed to open cooldown store: {err}"))?,
             );
+
+            // Notification gate (plan P5-T2, spec Section 22): per-type
+            // cooldowns + ignore/dont-show-again suppression, rendering via
+            // tauri-plugin-notification. Startup-fails-loud like the other
+            // stores — a lost dont-show-again file must not silently reshow
+            // silenced types.
+            let notifications = Arc::new(
+                notify::NotificationManager::open(
+                    data_dir.join("notifications.json"),
+                    Arc::new(SystemClock),
+                    Arc::new(notify::TauriNotificationSink::new(app.handle().clone())),
+                )
+                .map_err(|err| format!("failed to open notification store: {err}"))?,
+            );
+            app.manage(Arc::clone(&notifications));
 
             // The ONE gate, wired with real evidence sources. Analyzer and
             // gate share one revert store by construction (analyzer.revert_history()).

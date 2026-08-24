@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 use crate::clock::{Clock, SystemClock};
 use crate::intelligence::health::{
@@ -112,15 +112,20 @@ pub fn optimize_manual_wire(
 /// Runs on a blocking thread: a full pass includes the analyzer's T+30 s
 /// measurement window, which must never occupy an async worker for its
 /// duration. The frontend shows progress while this resolves.
+///
+/// A completed run fires the spec Section 22 "optimization completed"
+/// receipt through the managed [`NotificationManager`] (never throttled,
+/// best-effort — notification failure never fails the run).
 #[tauri::command]
 pub async fn optimize_manual(
+    app: AppHandle,
     pids: Option<Vec<u32>>,
     runner: State<'_, Arc<ManualRunner>>,
     provider: State<'_, Arc<dyn SystemProvider>>,
 ) -> Result<ManualRunOutcome, String> {
     let runner = Arc::clone(&runner);
     let provider = Arc::clone(&provider);
-    tauri::async_runtime::spawn_blocking(move || {
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
         optimize_manual_wire(
             &runner,
             provider.foreground_pid(),
@@ -130,7 +135,16 @@ pub async fn optimize_manual(
         )
     })
     .await
-    .map_err(|err| format!("optimization task failed to complete: {err}"))?
+    .map_err(|err| format!("optimization task failed to complete: {err}"))?;
+
+    // P5-T2: completion receipt. `Complete` covers zero-trim runs too — an
+    // honest "finished" beats silence; Busy/Err notify nothing.
+    if let Ok(ManualRunOutcome::Complete { report }) = &outcome {
+        if let Some(manager) = app.try_state::<Arc<crate::notify::NotificationManager>>() {
+            manager.notify_optimization_done(report.sustained_recovered_bytes);
+        }
+    }
+    outcome
 }
 
 // ── Smart optimize (plan P4-T3) ────────────────────────────────────────────
@@ -324,9 +338,11 @@ pub fn get_growth_verdicts(growth: State<'_, Arc<Mutex<GrowthTracker>>>) -> Vec<
 ///
 /// Runs on a blocking thread for the same T+30 s reason as manual. The
 /// pressure ring is cloned under its lock before the blocking hop so the
-/// sampler can keep pushing without contention.
+/// sampler can keep pushing without contention. A completed run fires the
+/// spec Section 22 completion receipt (best-effort, never throttled).
 #[tauri::command]
 pub async fn optimize_smart(
+    app: AppHandle,
     engine: State<'_, Arc<SmartEngine>>,
     provider: State<'_, Arc<dyn SystemProvider>>,
     pressure_ring: State<'_, PressureRing>,
@@ -334,7 +350,7 @@ pub async fn optimize_smart(
     let engine = Arc::clone(&engine);
     let provider = Arc::clone(&provider);
     let pressure_ring = Arc::clone(&pressure_ring);
-    tauri::async_runtime::spawn_blocking(move || {
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
         let recent: Vec<PressureSample> = pressure_ring.lock().iter().copied().collect();
         optimize_smart_wire(
             &engine,
@@ -345,7 +361,15 @@ pub async fn optimize_smart(
         )
     })
     .await
-    .map_err(|err| format!("smart optimization task failed to complete: {err}"))?
+    .map_err(|err| format!("smart optimization task failed to complete: {err}"))?;
+
+    // P5-T2: completion receipt (see optimize_manual).
+    if let Ok(SmartOutcome::Complete { report, .. }) = &outcome {
+        if let Some(manager) = app.try_state::<Arc<crate::notify::NotificationManager>>() {
+            manager.notify_optimization_done(report.sustained_recovered_bytes);
+        }
+    }
+    outcome
 }
 
 #[cfg(test)]
