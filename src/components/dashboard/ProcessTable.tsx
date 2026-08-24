@@ -20,8 +20,9 @@ export function topTen(list: ProcessSnapshot[] | null): ProcessSnapshot[] {
   return sortByWorkingSetDesc(list).slice(0, 10);
 }
 
-/** Inline per-row affordance for access-denied rows (spec §18 + §25). */
-function RequiresElevationChip() {
+/** Inline per-row affordance for access-denied rows (spec §18 + §25).
+ *  Exported for the Diagnostics table (P6-T1), which shares the affordance. */
+export function RequiresElevationChip() {
   return (
     <span
       data-testid="requires-elevation"

@@ -1,7 +1,15 @@
 import "./App.css";
+import { useState } from "react";
 import { Dashboard } from "./components/dashboard/Dashboard";
+import { DiagnosticsPage } from "./components/diagnostics/DiagnosticsPage";
+import { PANEL_IDS, ViewTabs, type ViewKey } from "./components/nav/ViewTabs";
 
 function App() {
+  // View state only (P6-T1): pure navigation, no polling, no subscriptions.
+  // Each view subscribes through its own existing event-stream hooks and is
+  // unmounted while inactive so hidden views cost nothing (spec §24 budget).
+  const [view, setView] = useState<ViewKey>("dashboard");
+
   return (
     <div className="min-h-screen bg-[#0f0f10] text-zinc-100 selection:bg-sky-500/30">
       {/* mica backdrop */}
@@ -20,6 +28,9 @@ function App() {
             <h1 className="text-sm font-semibold tracking-tight">SefiRAM Optimizer</h1>
             <p className="text-xs text-zinc-400">Live memory • Fluent</p>
           </div>
+          <div className="ml-6">
+            <ViewTabs active={view} onSelect={setView} />
+          </div>
           <div className="ml-auto flex items-center gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/20 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)]" aria-hidden />
@@ -30,7 +41,25 @@ function App() {
       </header>
 
       <main className="relative mx-auto max-w-6xl px-6 py-6">
-        <Dashboard />
+        {view === "dashboard" ? (
+          <div
+            id={PANEL_IDS.dashboard}
+            role="tabpanel"
+            aria-labelledby="tab-dashboard"
+            tabIndex={0}
+          >
+            <Dashboard />
+          </div>
+        ) : (
+          <div
+            id={PANEL_IDS.diagnostics}
+            role="tabpanel"
+            aria-labelledby="tab-diagnostics"
+            tabIndex={0}
+          >
+            <DiagnosticsPage />
+          </div>
+        )}
         <p className="mt-6 text-center text-xs text-zinc-500">
           Values update via Tauri event stream — no polling. Unavailable metrics show —.
         </p>
