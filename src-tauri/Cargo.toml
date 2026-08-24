@@ -34,3 +34,11 @@ tauri-plugin-autostart = "2.5.1"
 tauri-plugin-notification = "2.3.3"
 tauri-plugin-single-instance = "2.4.3"
 
+[dev-dependencies]
+# P5-T4 real-host registry roundtrip: the same engine tauri-plugin-autostart
+# wraps (auto-launch) plus an INDEPENDENT reader (winreg 0.10 — the exact
+# version auto-launch itself uses, so no duplicate tree) for before/after
+# assertions on the HKCU Run key.
+auto-launch = "0.5"
+winreg = "0.10"
+

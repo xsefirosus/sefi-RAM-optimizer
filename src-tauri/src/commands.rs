@@ -401,29 +401,55 @@ pub fn get_settings(shared: State<'_, SharedSettings>) -> Settings {
     shared.read().clone()
 }
 
-/// `set_settings(incoming)` — validate + clamp, persist durably, then swap
-/// the in-memory authority and live-apply the tray flags.
+/// `set_settings(incoming)` — validate + clamp, apply autostart delta,
+/// persist durably, then swap the in-memory authority and live-apply the
+/// tray flags.
 ///
-/// Failure ordering is deliberate: persistence happens FIRST, so a failed
-/// write leaves both memory and disk at the old value (the UI's state never
-/// diverges from what a restart would load). The autostart registry itself
-/// is applied by plan P5-T4; until then the flag persists as intent only.
+/// Ordering: persistence happens FIRST for every field EXCEPT the autostart
+/// flag (P5-T4, documented divergence). The persisted boolean *claims* a
+/// registry state, so when the desired autostart state differs from the
+/// persisted one the registry is applied through
+/// [`crate::autostart::apply_desired`] BEFORE the durable write — a failed
+/// claim must never become durable. Any failure (registry or filesystem)
+/// leaves disk, memory, tray atomics, and the menu checkbox at the previous
+/// consistent state and surfaces as an error string. Whatever drifts
+/// between sessions reconverges at boot via lib.rs's idempotent startup
+/// application.
 ///
 /// # Errors
-/// A plain error string when the durable write fails (house seam shape).
+/// A plain error string when the autostart application or the durable
+/// write fails (house seam shape).
 #[tauri::command]
 pub fn set_settings(
+    app: AppHandle,
     incoming: Settings,
     shared: State<'_, SharedSettings>,
     store: State<'_, Arc<SettingsStore>>,
     tray: State<'_, Arc<TrayState>>,
 ) -> Result<Settings, String> {
+    // Proxy for "entry currently present": under the maintained invariant
+    // (every mutation site syncs registry before persist; boot re-syncs)
+    // the previously persisted flag mirrors the registry. Divergence from
+    // external edits heals at the next start, never mid-session here.
+    let previous_start_with_windows = shared.read().start_with_windows;
     let next = set_settings_seam(incoming);
+
+    if crate::autostart::op_for(next.start_with_windows, previous_start_with_windows)
+        != crate::autostart::AutostartOp::Nothing
+    {
+        let manager = app
+            .try_state::<tauri_plugin_autostart::AutoLaunchManager>()
+            .ok_or_else(|| "autostart plugin unavailable".to_string())?;
+        crate::autostart::apply_desired(&manager, next.start_with_windows)
+            .map_err(|err| format!("failed to update the autostart entry: {err}"))?;
+    }
+
     store
         .persist(&next)
         .map_err(|err| format!("failed to persist settings: {err}"))?;
     *shared.write() = next.clone();
     tray.apply_settings(&next);
+    tray.update_autostart_item(next.start_with_windows);
     Ok(next)
 }
 
@@ -859,6 +885,31 @@ mod tests {
         assert_eq!(reopened.load().expect("reload"), next);
         assert_eq!(next.theme, ThemeSetting::Light);
         assert!(!next.notify_abnormal_growth);
+    }
+
+    /// P5-T4: the settings seam must never silently drop the autostart
+    /// intent, and the decision the command makes from it matches the
+    /// policy module's matrix — unchanged flag → no registry call; flipped
+    /// flag → exactly the matching operation.
+    #[test]
+    fn settings_seam_preserves_autostart_intent_and_decides_matching_registry_op() {
+        use crate::autostart::{op_for, AutostartOp};
+
+        // Clamp pass-through: booleans are untouched by set_settings_seam.
+        let on = Settings {
+            start_with_windows: true,
+            memory_poll_interval_ms: 999_999, // would clamp if the field were touched
+            ..Settings::default()
+        };
+        let clamped = set_settings_seam(on.clone());
+        assert!(clamped.start_with_windows, "intent survives clamping");
+
+        // Decision parity for every (previous → desired) transition.
+        let decide = |prev: bool, next: bool| op_for(next, prev);
+        assert_eq!(decide(false, false), AutostartOp::Nothing);
+        assert_eq!(decide(true, true), AutostartOp::Write);
+        assert_eq!(decide(true, false), AutostartOp::Delete);
+        assert_eq!(decide(false, true), AutostartOp::Write);
     }
 
     #[test]

@@ -308,8 +308,9 @@ impl TrayState {
     pub fn apply_settings(&self, settings: &crate::persistence::Settings) {
         self.minimize_to_tray
             .store(settings.minimize_to_tray, Ordering::Relaxed);
-        // "Start with Windows" mirrors the preference; the registry itself is
-        // owned by tauri-plugin-autostart and applied by plan P5-T4.
+        // "Start with Windows" mirrors the preference; since P5-T4 the
+        // registry entry is kept in sync through autostart::apply_desired
+        // at every mutation site and re-asserted at boot.
         self.autostart_enabled
             .store(settings.start_with_windows, Ordering::Relaxed);
     }
@@ -390,6 +391,20 @@ impl TrayState {
             let _ = handles.pause_item.set_checked(checked);
         }
     }
+
+    /// Mirror an autostart change onto the menu check-item (P5-T4). Called
+    /// by BOTH mutation directions — the tray handler itself and the
+    /// settings command — so the checkbox can never disagree with the
+    /// persisted flag / registry truth.
+    #[cfg(not(test))]
+    pub fn update_autostart_item(&self, checked: bool) {
+        if let Some(handles) = self.handles.lock().as_ref() {
+            let _ = handles.autostart_item.set_checked(checked);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn update_autostart_item(&self, _checked: bool) {}
 }
 
 // ── Tray construction ─────────────────────────────────────────────────────────
@@ -683,18 +698,15 @@ fn handle_menu_event(app_handle: &AppHandle<Wry>, app_for_state: &AppHandle<Wry>
         }
         MENU_ID_AUTOSTART => {
             if let Some(state) = state_opt.as_ref() {
-                // Determine new desired state first, then try to apply via plugin; on plugin
-                // failure revert the state store so UI does not lie.
+                // P5-T4: the toggle goes through the ONE hardened policy
+                // route (`autostart::apply_desired`): probe-then-act,
+                // idempotent enable, delete guarded so toggle-off stays
+                // idempotent even when the entry is already gone. On any
+                // failure the flag is NOT flipped (UI never lies).
                 let desired = !state.is_autostart_enabled();
-                let plugin_result = if desired {
-                    app_handle
-                        .try_state::<tauri_plugin_autostart::AutoLaunchManager>()
-                        .map(|m| m.enable().map_err(|e| e.to_string()))
-                } else {
-                    app_handle
-                        .try_state::<tauri_plugin_autostart::AutoLaunchManager>()
-                        .map(|m| m.disable().map_err(|e| e.to_string()))
-                };
+                let plugin_result = app_handle
+                    .try_state::<tauri_plugin_autostart::AutoLaunchManager>()
+                    .map(|m| crate::autostart::apply_desired(&m, desired));
                 let success = match plugin_result {
                     None => {
                         // No plugin (e.g. in tests) — keep the toggle as in-memory intent only.
@@ -708,12 +720,10 @@ fn handle_menu_event(app_handle: &AppHandle<Wry>, app_for_state: &AppHandle<Wry>
                 };
                 if success {
                     state.set_autostart_enabled(desired);
-                    if let Some(handles) = state.handles.lock().as_ref() {
-                        let _ = handles.autostart_item.set_checked(desired);
-                    }
-                    // P5-T3: persist the preference only after the plugin
-                    // succeeded (or is absent), so settings never lie about
-                    // the registry. Registry application itself lands P5-T4.
+                    state.update_autostart_item(desired);
+                    // P5-T3/P5-T4: persist the preference only after the
+                    // registry application succeeded (or the plugin is
+                    // absent), so settings never lie about the registry.
                     crate::commands::update_shared_settings(app_handle, move |settings| {
                         settings.start_with_windows = desired;
                     });
@@ -1025,6 +1035,44 @@ mod tests {
         state.apply_settings(&themed);
         assert!(!state.is_paused(), "pause is session-only, not a setting");
         assert!(!state.is_smart_enabled(), "smart stays session-toggled");
+    }
+
+    #[test]
+    fn autostart_flag_stays_in_sync_with_settings_in_both_directions() {
+        // P5-T4: the tray atomics must mirror the durable autostart flag
+        // whichever way it changes — settings load (boot), the settings
+        // command, and the tray toggle all funnel through these two
+        // primitives (`apply_settings` / `set_autostart_enabled`).
+        let clock = Arc::new(ManualClock::new(0));
+        let state = TrayState::with_clock(clock);
+
+        // Direction 1: persisted setting → tray mirror (boot + set_settings path).
+        let on = crate::persistence::Settings {
+            start_with_windows: true,
+            ..crate::persistence::Settings::default()
+        };
+        state.apply_settings(&on);
+        assert!(state.is_autostart_enabled());
+
+        let off = crate::persistence::Settings {
+            start_with_windows: false,
+            ..on
+        };
+        state.apply_settings(&off);
+        assert!(!state.is_autostart_enabled());
+
+        // Direction 2: tray toggle → flag (the handler persists this value
+        // back through update_shared_settings after apply_desired succeeds).
+        let toggled_on = state.toggle_autostart();
+        assert!(toggled_on && state.is_autostart_enabled());
+        let toggled_off = state.toggle_autostart();
+        assert!(!toggled_off && !state.is_autostart_enabled());
+
+        // Direct setter used by the successful-toggle branch agrees too.
+        state.set_autostart_enabled(true);
+        assert!(state.is_autostart_enabled());
+        state.set_autostart_enabled(false);
+        assert!(!state.is_autostart_enabled());
     }
 
     #[test]

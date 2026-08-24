@@ -1,3 +1,4 @@
+pub mod autostart;
 pub mod clock;
 pub mod commands;
 pub mod intelligence;
@@ -70,6 +71,22 @@ pub fn run() {
                 )?));
             app.manage(Arc::clone(&settings_store));
             app.manage(Arc::clone(&shared_settings));
+
+            // Autostart application at boot (plan P5-T4, spec Section 21):
+            // the durable preference is re-asserted against the registry
+            // idempotently (enable overwrites / disable is probe-guarded),
+            // so a stale entry, a hand-deleted key, or an interrupted
+            // toggle reconverges to the persisted setting on every start.
+            // Best-effort: autostart must never take launch down; failure
+            // logs and the tray/settings surfaces still show the probed
+            // registry truth. Runs BEFORE tray construction so the initial
+            // check-item state mirrors post-application reality.
+            if let Some(manager) = app.try_state::<tauri_plugin_autostart::AutoLaunchManager>() {
+                let desired = shared_settings.read().start_with_windows;
+                if let Err(err) = autostart::apply_desired(&manager, desired) {
+                    tracing::warn!(error = %err, "startup autostart application failed");
+                }
+            }
 
             // Tray state (P5-T1): must precede sampler and menu construction so the
             // throttled tooltip and CloseRequested handler can read it. P5-T3:
