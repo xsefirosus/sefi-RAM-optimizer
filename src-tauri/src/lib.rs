@@ -5,6 +5,7 @@ pub mod monitor;
 pub mod optimize;
 pub mod persistence;
 pub mod platform;
+pub mod tray;
 
 use std::sync::Arc;
 
@@ -26,6 +27,7 @@ use crate::optimize::safety::SafetyManager;
 use crate::persistence::exclusions::ExclusionStore;
 use crate::platform::types::MemorySnapshot;
 use crate::platform::SystemProvider;
+use crate::tray::TrayState;
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 #[tauri::command]
@@ -37,6 +39,7 @@ fn greet(name: &str) -> String {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_autostart::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             greet,
             commands::history_range,
@@ -46,6 +49,11 @@ pub fn run() {
             commands::get_growth_verdicts
         ])
         .setup(|app| {
+            // Tray state (P5-T1): must precede sampler and menu construction so the
+            // throttled tooltip and CloseRequested handler can read it.
+            let tray_state = Arc::new(TrayState::new(Arc::new(SystemClock)));
+            app.manage(Arc::clone(&tray_state));
+
             // Single SystemProvider behind the trait seam — real on Windows,
             // mock fallback elsewhere (keeps `cargo test` green off-Windows).
             #[cfg(windows)]
@@ -168,7 +176,27 @@ pub fn run() {
             // app lifetime; provider is also managed for future commands.
             app.manage(provider);
             app.manage(handle);
+
+            // System tray (P5-T1): Tauri v2 TrayIconBuilder, spec Section 20 menu.
+            // Best-effort — tray is a shell affordance, not a correctness gate, so
+            // failure logs but does not abort startup (e.g. no icon in headless tests).
+            if let Err(err) = crate::tray::setup_tray(app.handle()) {
+                tracing::warn!(error = %err, "tray setup failed");
+            }
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let minimize = window
+                    .app_handle()
+                    .try_state::<Arc<TrayState>>()
+                    .map(|s| s.minimize_to_tray_enabled())
+                    .unwrap_or(false);
+                if minimize {
+                    let _ = window.hide();
+                    api.prevent_close();
+                }
+            }
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

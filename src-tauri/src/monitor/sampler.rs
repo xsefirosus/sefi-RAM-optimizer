@@ -338,9 +338,28 @@ fn sampler_loop_with_hidden<F>(
         let (mem_interval, proc_interval) = config.effective(hidden);
         let now = Instant::now();
 
-        if now.duration_since(last_memory) >= mem_interval {
+        // P5-T1: tray pause flag — best-effort, never panics, missing state = not paused.
+        let tray_paused = app
+            .try_state::<std::sync::Arc<crate::tray::TrayState>>()
+            .map(|s| s.is_paused())
+            .unwrap_or(false);
+        if tray_paused {
+            // While paused, advance timers on the quiet so we don't burst on resume,
+            // but do not emit or record anything this tick.
+            if now.duration_since(last_memory) >= mem_interval {
+                last_memory = now;
+            }
+            if now.duration_since(last_process) >= proc_interval {
+                last_process = Instant::now();
+            }
+        }
+
+        if !tray_paused && now.duration_since(last_memory) >= mem_interval {
             match provider.memory_snapshot() {
                 Ok(snapshot) => {
+                    // P5-T1: throttled tray tooltip/menu update from the same snapshot that drives chart + pressure.
+                    // Best-effort — tray may not exist in tests/headless.
+                    let _ = crate::tray::try_update_tray_from_snapshot(&app, &snapshot);
                     if let Err(err) = app.emit(MEMORY_EVENT, &snapshot) {
                         tracing::warn!(error = %err, "failed to emit memory://snapshot");
                     }
@@ -384,7 +403,7 @@ fn sampler_loop_with_hidden<F>(
             last_memory = now;
         }
 
-        if now.duration_since(last_process) >= proc_interval {
+        if !tray_paused && now.duration_since(last_process) >= proc_interval {
             match provider.enumerate_processes() {
                 Ok(processes) => {
                     // Feed the same batch into per-PID idle tracking (plan
