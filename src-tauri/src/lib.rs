@@ -13,6 +13,7 @@ use tauri::Manager;
 
 use crate::clock::{Clock, SystemClock, ThreadSleeper};
 use crate::intelligence::pressure::PressureRing;
+use crate::monitor::growth_tracker::GrowthTracker;
 use crate::monitor::history::HistoryStore;
 use crate::monitor::idle::IdleTracker;
 use crate::monitor::sampler::{Sampler, SamplerConfig};
@@ -23,6 +24,7 @@ use crate::optimize::manual::{AnalyzerFactory, ManualRunner};
 use crate::optimize::risk_source::CollectorRiskSource;
 use crate::optimize::safety::SafetyManager;
 use crate::persistence::exclusions::ExclusionStore;
+use crate::platform::types::MemorySnapshot;
 use crate::platform::SystemProvider;
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
@@ -39,7 +41,9 @@ pub fn run() {
             greet,
             commands::history_range,
             commands::optimize_manual,
-            commands::optimize_smart
+            commands::optimize_smart,
+            commands::get_health_summary,
+            commands::get_growth_verdicts
         ])
         .setup(|app| {
             // Single SystemProvider behind the trait seam — real on Windows,
@@ -127,6 +131,15 @@ pub fn run() {
                 Arc::new(Mutex::new(std::collections::VecDeque::new()));
             app.manage(Arc::clone(&pressure_ring));
 
+            // Latest snapshot for health summary (plan P4-T4).
+            let latest_snapshot: Arc<Mutex<Option<MemorySnapshot>>> = Arc::new(Mutex::new(None));
+            app.manage(Arc::clone(&latest_snapshot));
+
+            // Per-PID growth rings for recommendations (plan P4-T4).
+            let growth_tracker: Arc<Mutex<GrowthTracker>> =
+                Arc::new(Mutex::new(GrowthTracker::new()));
+            app.manage(Arc::clone(&growth_tracker));
+
             // Smart Optimize engine (plan P4-T3): same provider/safety/cooldowns
             // plus ranking deps tied to live idle/exclusion state.
             let smart_engine = Arc::new(SmartEngine::new(
@@ -147,6 +160,8 @@ pub fn run() {
                 Some(history),
                 Some(Arc::clone(&idle_tracker)),
                 Some(Arc::clone(&pressure_ring)),
+                Some(Arc::clone(&latest_snapshot)),
+                Some(Arc::clone(&growth_tracker)),
             );
 
             // Managed state: sampler handle owns the background thread for the

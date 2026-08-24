@@ -6,6 +6,7 @@
 //! `listen()` — never `setInterval`.
 
 pub mod cpu;
+pub mod growth_tracker;
 pub mod history;
 pub mod idle;
 pub mod sampler;

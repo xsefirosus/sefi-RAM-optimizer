@@ -13,14 +13,20 @@
 
 use std::sync::Arc;
 
+use parking_lot::Mutex;
 use serde::Serialize;
 use tauri::State;
 
 use crate::clock::{Clock, SystemClock};
-use crate::intelligence::pressure::{PressureRing, PressureSample};
+use crate::intelligence::health::{
+    health_score, FactorDetail, FactorKind, HealthInputs, ScoreResult,
+};
+use crate::intelligence::pressure::{classify, inputs_from_snapshot, PressureRing, PressureSample};
+use crate::monitor::growth_tracker::GrowthTracker;
 use crate::monitor::history::HistoryStore;
 use crate::optimize::engine::{SmartContext, SmartEngine, SmartOutcome};
 use crate::optimize::{ManualRunOutcome, ManualRunner};
+use crate::platform::types::MemorySnapshot;
 use crate::platform::SystemProvider;
 
 /// One chart-ready history point. Values are the window mean in bytes
@@ -148,6 +154,170 @@ pub fn optimize_smart_wire(
         recent_samples,
     };
     engine.run(&ctx).map_err(|err| err.to_string())
+}
+
+// ── Health summary (plan P4-T4) ─────────────────────────────────────────────
+
+/// One factor for the dashboard health wire.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FactorWire {
+    pub kind: String,
+    pub weight: f64,
+    pub contribution: f64,
+    pub detail: serde_json::Value,
+}
+
+/// Health score wire for the dashboard (camelCase, mirrors `ScoreResult`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HealthSummaryWire {
+    pub score: u8,
+    pub category: String,
+    pub label: String,
+    pub factors: Vec<FactorWire>,
+}
+
+/// Flagged growth entry for the dashboard.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrowthEntryWire {
+    pub pid: u32,
+    pub name: String,
+    pub slope_mb_per_min: f64,
+    pub r2: f64,
+    pub peak_bytes: u64,
+    pub reason: String,
+}
+
+/// Pure mapping from a snapshot and growth flag to a health summary wire.
+///
+/// Any I/O decisions (reading managed state) happen outside; this function
+/// is the testable core.
+pub fn health_summary_wire_from_snapshot(
+    snapshot: &MemorySnapshot,
+    growth_flagged: bool,
+) -> HealthSummaryWire {
+    const BYTES_PER_MB: u64 = 1024 * 1024;
+    let available_mb = snapshot.available_physical_bytes / BYTES_PER_MB;
+    let commit_ratio = if snapshot.commit_limit_bytes == 0 {
+        f64::NAN
+    } else {
+        snapshot.commit_usage_bytes as f64 / snapshot.commit_limit_bytes as f64
+    };
+    let pool_ratio = match (snapshot.paged_pool_bytes, snapshot.nonpaged_pool_bytes) {
+        (Some(paged), Some(nonpaged)) if snapshot.total_physical_bytes > 0 => {
+            let sum = paged as f64 + nonpaged as f64;
+            Some(sum / snapshot.total_physical_bytes as f64)
+        }
+        _ => None,
+    };
+    let inputs = HealthInputs {
+        memory_pressure: classify(&inputs_from_snapshot(snapshot)),
+        available_mb,
+        commit_ratio,
+        paging_pages_in_per_sec: snapshot.hard_page_faults_per_sec,
+        sustained_pressure_fraction: 0.0,
+        kernel_pool_pressure_ratio: pool_ratio,
+        abnormal_growth_detected: Some(growth_flagged),
+    };
+    let result = health_score(&inputs);
+    health_wire_from_score(&result)
+}
+
+/// Map a `ScoreResult` to its wire shape.
+pub fn health_wire_from_score(result: &ScoreResult) -> HealthSummaryWire {
+    let category = result.category();
+    let factors = result
+        .factors
+        .iter()
+        .map(|factor| {
+            let kind_str = match factor.kind {
+                FactorKind::MemoryPressure => "MemoryPressure",
+                FactorKind::AvailableMemory => "AvailableMemory",
+                FactorKind::CommitPressure => "CommitPressure",
+                FactorKind::PagingActivity => "PagingActivity",
+                FactorKind::SustainedPressure => "SustainedPressure",
+                FactorKind::KernelPool => "KernelPool",
+                FactorKind::AbnormalGrowth => "AbnormalGrowth",
+            }
+            .to_owned();
+            let detail = match factor.detail {
+                FactorDetail::PressureLevel { level } => {
+                    serde_json::json!({ "level": level.label() })
+                }
+                FactorDetail::AvailableMb { available_mb } => {
+                    serde_json::json!({ "availableMb": available_mb })
+                }
+                FactorDetail::CommitRatio { ratio } => {
+                    serde_json::json!({ "ratio": ratio })
+                }
+                FactorDetail::PagingRate { pages_in_per_sec } => {
+                    serde_json::json!({ "pagesInPerSec": pages_in_per_sec })
+                }
+                FactorDetail::SustainedFraction { fraction } => {
+                    serde_json::json!({ "fraction": fraction })
+                }
+                FactorDetail::PoolRatio { ratio } => {
+                    serde_json::json!({ "ratio": ratio })
+                }
+                FactorDetail::GrowthDetected { detected } => {
+                    serde_json::json!({ "detected": detected })
+                }
+            };
+            FactorWire {
+                kind: kind_str,
+                weight: factor.weight,
+                contribution: factor.contribution,
+                detail,
+            }
+        })
+        .collect();
+    HealthSummaryWire {
+        score: result.score,
+        category: category.label().to_owned(),
+        label: category.label().to_owned(),
+        factors,
+    }
+}
+
+/// Pure growth mapping.
+pub fn growth_wires_from_tracker(tracker: &GrowthTracker) -> Vec<GrowthEntryWire> {
+    tracker
+        .flagged()
+        .into_iter()
+        .map(|entry| GrowthEntryWire {
+            pid: entry.pid,
+            name: entry.name,
+            slope_mb_per_min: entry.verdict.slope_mb_per_min,
+            r2: entry.verdict.r2,
+            peak_bytes: entry.verdict.peak_bytes,
+            reason: format!("{:?}", entry.verdict.reason),
+        })
+        .collect()
+}
+
+/// `get_health_summary` — dashboard health derived from the latest snapshot.
+///
+/// Managed state `latest` is written by the sampler every memory tick;
+/// `growth` tracker supplies the growth flag.
+#[tauri::command]
+pub fn get_health_summary(
+    latest: State<'_, Arc<Mutex<Option<MemorySnapshot>>>>,
+    growth: State<'_, Arc<Mutex<GrowthTracker>>>,
+) -> Result<HealthSummaryWire, String> {
+    let snapshot = latest
+        .lock()
+        .clone()
+        .ok_or_else(|| "no memory snapshot yet".to_string())?;
+    let flagged = growth.lock().any_flagged();
+    Ok(health_summary_wire_from_snapshot(&snapshot, flagged))
+}
+
+/// `get_growth_verdicts` — flagged growth rings for dashboard chips.
+#[tauri::command]
+pub fn get_growth_verdicts(growth: State<'_, Arc<Mutex<GrowthTracker>>>) -> Vec<GrowthEntryWire> {
+    growth_wires_from_tracker(&growth.lock())
 }
 
 /// `optimize_smart()` — one Smart Optimize pass.
@@ -369,6 +539,143 @@ mod tests {
             Arc::clone(&global),
         ));
         (runner, global)
+    }
+
+    // ── health summary seam (P4-T4) ──────────────────────────────────────────
+
+    use crate::monitor::growth_tracker::GrowthTracker;
+    use crate::platform::types::MemorySnapshot;
+
+    fn test_snapshot(available_mb: u64, commit_ratio: f64) -> MemorySnapshot {
+        let total = 16 * 1024 * 1024 * 1024u64;
+        let available = available_mb * 1024 * 1024;
+        let used = total.saturating_sub(available);
+        let limit = (total as f64 / commit_ratio.max(0.01)) as u64;
+        MemorySnapshot {
+            total_physical_bytes: total,
+            used_physical_bytes: used,
+            available_physical_bytes: available,
+            free_physical_bytes: None,
+            active_bytes: None,
+            standby_bytes: None,
+            modified_bytes: None,
+            zeroed_bytes: None,
+            commit_usage_bytes: (limit as f64 * commit_ratio) as u64,
+            commit_limit_bytes: limit,
+            commit_percentage: Some(commit_ratio * 100.0),
+            pagefile_usage_percentage: None,
+            paged_pool_bytes: Some(100 * 1024 * 1024),
+            nonpaged_pool_bytes: Some(50 * 1024 * 1024),
+            system_cache_bytes: None,
+            page_faults_per_sec: None,
+            hard_page_faults_per_sec: Some(2.0),
+        }
+    }
+
+    #[test]
+    fn health_wire_good_has_no_urgent_factors() {
+        let snap = test_snapshot(6000, 0.40);
+        let wire = health_summary_wire_from_snapshot(&snap, false);
+        assert!(
+            wire.score >= 70,
+            "good host must be >= GOOD_MIN, got {}",
+            wire.score
+        );
+        assert_eq!(wire.category, "Excellent");
+        // Wire must be camelCase
+        let json = serde_json::to_string(&wire).expect("serialize");
+        assert!(json.contains("\"score\":"), "{json}");
+        assert!(json.contains("\"category\":"), "{json}");
+        assert!(json.contains("\"factors\":"), "{json}");
+        // AbnormalGrowth detail must be false, not flagged
+        let growth_factor = wire
+            .factors
+            .iter()
+            .find(|f| f.kind == "AbnormalGrowth")
+            .expect("growth factor");
+        assert!(growth_factor.detail.get("detected").unwrap().as_bool() == Some(false));
+    }
+
+    #[test]
+    fn health_wire_high_pressure_scores_low_and_contains_high_level() {
+        // Pressure HIGH via low available + high commit
+        let snap = test_snapshot(1024, 0.78);
+        let wire = health_summary_wire_from_snapshot(&snap, false);
+        assert!(
+            wire.score < 70,
+            "high pressure must score < GOOD_MIN, got {}",
+            wire.score
+        );
+        let pressure = wire
+            .factors
+            .iter()
+            .find(|f| f.kind == "MemoryPressure")
+            .expect("pressure");
+        let level = pressure.detail.get("level").unwrap().as_str().unwrap();
+        assert!(level == "HIGH" || level == "CRITICAL", "got {level}");
+    }
+
+    #[test]
+    fn health_wire_growth_flagged_adds_detected_true() {
+        let snap = test_snapshot(6000, 0.40);
+        let wire_clean = health_summary_wire_from_snapshot(&snap, false);
+        let wire_flagged = health_summary_wire_from_snapshot(&snap, true);
+        assert!(
+            wire_flagged.score < wire_clean.score,
+            "growth flagged must deduct"
+        );
+        let growth = wire_flagged
+            .factors
+            .iter()
+            .find(|f| f.kind == "AbnormalGrowth")
+            .unwrap();
+        assert_eq!(growth.detail.get("detected").unwrap().as_bool(), Some(true));
+    }
+
+    #[test]
+    fn growth_wires_empty_when_no_growth() {
+        let tracker = GrowthTracker::new();
+        let wires = growth_wires_from_tracker(&tracker);
+        assert!(wires.is_empty());
+    }
+
+    #[test]
+    fn growth_wires_flagged_contains_slope_and_potential_wording() {
+        let mut tracker = GrowthTracker::new();
+        let base = 1_700_000_000_000u64;
+        let minute: u64 = crate::intelligence::thresholds::GROWTH_MIN_WINDOW_MILLIS
+            / crate::intelligence::thresholds::GROWTH_MIN_WINDOW_MINUTES;
+        for i in 0..21u64 {
+            let mb = 850 + (580 * i / 20);
+            let row = ProcessSnapshot {
+                pid: 42,
+                name: "leaky.exe".into(),
+                access_denied: false,
+                executable_path: None,
+                cpu_percent: None,
+                working_set_bytes: None,
+                private_bytes: Some(mb * 1024 * 1024),
+                commit_bytes: None,
+                peak_working_set_bytes: None,
+                paged_pool_bytes: None,
+                nonpaged_pool_bytes: None,
+                page_fault_count: None,
+                thread_count: None,
+                handle_count: None,
+                start_time_ms: Some(999),
+            };
+            tracker.observe(&[row], base + i * minute);
+        }
+        let wires = growth_wires_from_tracker(&tracker);
+        assert_eq!(wires.len(), 1);
+        assert_eq!(wires[0].pid, 42);
+        assert!(wires[0].slope_mb_per_min >= 2.0);
+        // Reason must contain PotentialGrowth wording via debug, and message layer uses "Potential abnormal..."
+        assert!(wires[0].reason.contains("PotentialGrowth"));
+        let json = serde_json::to_string(&wires).expect("serialize");
+        assert!(json.contains("\"pid\":42"), "{json}");
+        assert!(json.contains("\"slopeMbPerMin\":"), "{json}");
+        assert!(json.contains("\"r2\":"), "{json}");
     }
 
     /// The wire seam passes a completed run through untouched and keeps

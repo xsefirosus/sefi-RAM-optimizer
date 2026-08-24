@@ -18,5 +18,6 @@ pub mod candidates;
 pub mod growth;
 pub mod health;
 pub mod pressure;
+pub mod recommendations;
 pub mod risk;
 pub mod thresholds;

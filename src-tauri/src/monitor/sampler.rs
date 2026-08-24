@@ -28,6 +28,7 @@ use parking_lot::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::intelligence::pressure::{self, classify, PressureRing};
+use crate::monitor::growth_tracker::GrowthTracker;
 use crate::monitor::history::HistorySample;
 use crate::monitor::history::HistoryStore;
 use crate::monitor::idle::IdleTracker;
@@ -168,6 +169,13 @@ impl Sampler {
     /// When `pressure` is `Some`, every successful memory snapshot classifies
     /// pressure and pushes `(timestamp, level)` into that ring (plan P4-T3)
     /// so the Smart Optimize engine can test sustained HIGH+ without polling.
+    ///
+    /// When `latest` is `Some`, every successful memory snapshot updates the
+    /// managed latest snapshot for `get_health_summary` (plan P4-T4).
+    ///
+    /// When `growth` is `Some`, every successful process enumeration feeds
+    /// the per-PID private-bytes rings for growth detection (plan P4-T4).
+    #[allow(clippy::too_many_arguments)]
     pub fn spawn(
         app: AppHandle,
         provider: Arc<dyn SystemProvider>,
@@ -175,11 +183,17 @@ impl Sampler {
         history: Option<Arc<HistoryStore>>,
         idle: Option<Arc<Mutex<IdleTracker>>>,
         pressure: Option<PressureRing>,
+        latest: Option<Arc<Mutex<Option<MemorySnapshot>>>>,
+        growth: Option<Arc<Mutex<GrowthTracker>>>,
     ) -> SamplerHandle {
         let (tx, rx) = mpsc::channel::<()>();
         let join = thread::Builder::new()
             .name("sefiram-sampler".into())
-            .spawn(move || sampler_loop(app, provider, config, rx, history, idle, pressure))
+            .spawn(move || {
+                sampler_loop(
+                    app, provider, config, rx, history, idle, pressure, latest, growth,
+                )
+            })
             .expect("sampler thread spawn failed");
         SamplerHandle {
             shutdown_tx: tx,
@@ -191,6 +205,7 @@ impl Sampler {
     ///
     /// Production calls [`Sampler::spawn`]; tests inject a deterministic
     /// visibility function without needing a real Tauri window.
+    #[allow(clippy::too_many_arguments)]
     pub fn spawn_with_hidden_fn<F>(
         app: AppHandle,
         provider: Arc<dyn SystemProvider>,
@@ -199,6 +214,8 @@ impl Sampler {
         history: Option<Arc<HistoryStore>>,
         idle: Option<Arc<Mutex<IdleTracker>>>,
         pressure: Option<PressureRing>,
+        latest: Option<Arc<Mutex<Option<MemorySnapshot>>>>,
+        growth: Option<Arc<Mutex<GrowthTracker>>>,
     ) -> SamplerHandle
     where
         F: Fn(&AppHandle) -> bool + Send + 'static,
@@ -208,7 +225,7 @@ impl Sampler {
             .name("sefiram-sampler-test".into())
             .spawn(move || {
                 sampler_loop_with_hidden(
-                    app, provider, config, rx, is_hidden, history, idle, pressure,
+                    app, provider, config, rx, is_hidden, history, idle, pressure, latest, growth,
                 )
             })
             .expect("sampler thread spawn failed");
@@ -262,6 +279,7 @@ fn history_sample_from_snapshot(snapshot: &MemorySnapshot, ts_ms: u64) -> Histor
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sampler_loop(
     app: AppHandle,
     provider: Arc<dyn SystemProvider>,
@@ -270,6 +288,8 @@ fn sampler_loop(
     history: Option<Arc<HistoryStore>>,
     idle: Option<Arc<Mutex<IdleTracker>>>,
     pressure: Option<PressureRing>,
+    latest: Option<Arc<Mutex<Option<MemorySnapshot>>>>,
+    growth: Option<Arc<Mutex<GrowthTracker>>>,
 ) {
     sampler_loop_with_hidden(
         app,
@@ -280,6 +300,8 @@ fn sampler_loop(
         history,
         idle,
         pressure,
+        latest,
+        growth,
     );
 }
 
@@ -293,6 +315,8 @@ fn sampler_loop_with_hidden<F>(
     history: Option<Arc<HistoryStore>>,
     idle: Option<Arc<Mutex<IdleTracker>>>,
     pressure: Option<PressureRing>,
+    latest: Option<Arc<Mutex<Option<MemorySnapshot>>>>,
+    growth: Option<Arc<Mutex<GrowthTracker>>>,
 ) where
     F: Fn(&AppHandle) -> bool,
 {
@@ -348,6 +372,10 @@ fn sampler_loop_with_hidden<F>(
                             guard.pop_front();
                         }
                     }
+                    // Update latest snapshot for health summary (plan P4-T4).
+                    if let Some(latest_store) = &latest {
+                        *latest_store.lock() = Some(snapshot.clone());
+                    }
                 }
                 Err(err) => {
                     tracing::warn!(error = ?err, "memory_snapshot failed in sampler loop");
@@ -364,6 +392,11 @@ fn sampler_loop_with_hidden<F>(
                     // but a missing tracker just means no consumer — skip.
                     if let Some(tracker) = &idle {
                         tracker.lock().observe(&processes, Instant::now());
+                    }
+                    // Feed per-PID growth rings (plan P4-T4).
+                    if let Some(growth_store) = &growth {
+                        let ts_ms = epoch_ms_now();
+                        growth_store.lock().observe(&processes, ts_ms);
                     }
                     if let Err(err) = app.emit(PROCESS_EVENT, &processes) {
                         tracing::warn!(error = %err, "failed to emit process://snapshot");

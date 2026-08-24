@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 
 import { useMemoryStream } from "../../hooks/useMemoryStream";
 import { useProcessStream } from "../../hooks/useProcessStream";
@@ -13,6 +14,7 @@ import { MemoryHistoryChart } from "../charts/MemoryHistoryChart";
 import { OptimizeResult } from "../optimize/OptimizeResult";
 import { MemoryTiles } from "./MemoryTiles";
 import { ProcessTable } from "./ProcessTable";
+import { Recommendations, type HealthSummary, type GrowthEntry } from "./Recommendations";
 
 type OptimizePhase =
   | { state: "idle" }
@@ -36,23 +38,50 @@ function isHealthGood(snapshot: MemorySnapshot | null): boolean {
 }
 
 /**
- * Dashboard (P1-T10) plus manual Optimize (P3-T6) and Smart Optimize (P4-T3).
+ * Dashboard (P1-T10) plus manual Optimize (P3-T6), Smart Optimize (P4-T3),
+ * and non-blocking recommendations (P4-T4) derived from health + growth.
  *
- * Manual: user-initiated "Optimize now" — always available, primary action.
- * Smart: sustained-pressure triggered, de-emphasized when health good per
- * spec Section 16 ("When health is good, the dashboard must say so plainly
- * and de-emphasize the optimize buttons. Do not manufacture urgency.").
+ * Health is read via the `get_health_summary` Tauri command (computed from
+ * the latest snapshot stored in lib.rs state, plus the per-pid growth ring).
+ * The read is event-driven (on snapshot change), never a setInterval poll.
  *
- * Both actions share the Section 17 result screen; smart adds a stoppedEarly
- * note when pressure improves one level and the engine stops early.
+ * When health is good (score >= GOOD_MIN) the UI says so plainly and
+ * de-emphasizes optimize buttons — never manufacturing urgency (spec 16).
+ * Recommendations are chips/banners, never a modal, never urgent red when good.
  */
 export function Dashboard() {
   const { snapshot } = useMemoryStream();
   const { processes } = useProcessStream();
   const [optimize, setOptimize] = useState<OptimizePhase>({ state: "idle" });
   const [smart, setSmart] = useState<SmartPhase>({ state: "idle" });
+  const [health, setHealth] = useState<HealthSummary | null>(null);
+  const [growthEntries, setGrowthEntries] = useState<GrowthEntry[]>([]);
 
-  const healthGood = isHealthGood(snapshot as MemorySnapshot | null);
+  const fallbackGood = isHealthGood(snapshot as MemorySnapshot | null);
+  const healthGood = health ? health.score >= 70 : fallbackGood;
+
+  useEffect(() => {
+    let cancelled = false;
+    async function fetchHealth() {
+      try {
+        const summary = await invoke<HealthSummary>("get_health_summary");
+        if (!cancelled) setHealth(summary);
+      } catch {
+        // No snapshot yet or command unavailable in dev/web — keep fallback
+      }
+      try {
+        const entries = await invoke<GrowthEntry[]>("get_growth_verdicts");
+        if (!cancelled) setGrowthEntries(entries);
+      } catch {
+        // Growth ring not yet available — keep empty
+      }
+    }
+    // Fetch on mount and whenever a new snapshot arrives (event-driven, no polling)
+    fetchHealth();
+    return () => {
+      cancelled = true;
+    };
+  }, [snapshot?.availablePhysicalBytes, snapshot?.commitPercentage, snapshot?.totalPhysicalBytes]);
 
   function startOptimize() {
     setOptimize({ state: "running" });
@@ -84,6 +113,8 @@ export function Dashboard() {
   return (
     <div className="space-y-5">
       <MemoryTiles snapshot={snapshot} />
+
+      <Recommendations health={health} growthEntries={growthEntries} />
 
       <div className="flex flex-wrap items-center gap-3">
         <button
