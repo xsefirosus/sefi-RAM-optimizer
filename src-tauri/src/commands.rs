@@ -1,13 +1,15 @@
-//! Tauri command layer for the history chart (plan P2-T7) and the manual
-//! optimize action (plan P3-T6).
+//! Tauri command layer for the history chart (plan P2-T7), the manual
+//! optimize action (plan P3-T6), and Smart Optimize (plan P4-T3).
 //!
 //! Thin bridges from the frontend into managed state. Wire shapes are
 //! deliberately minimal and camelCase to mirror their TS mirrors 1:1.
 //!
 //! Errors cross the seam as plain strings (`Result<_, String>`); the frontend
 //! renders them via a `role="alert"` line and never guesses. Cooldown-busy is
-//! NOT an error: it crosses as a structured value (`ManualRunOutcome::Busy`)
-//! because a running cooldown is normal system status (spec Section 12).
+//! NOT an error: it crosses as a structured value (`ManualRunOutcome::Busy`
+//! / `SmartOutcome::Busy`) because a running cooldown is normal system status
+//! (spec Section 12). Smart's `NotTriggered` is likewise a value: the system
+//! simply was not under sustained pressure.
 
 use std::sync::Arc;
 
@@ -15,7 +17,9 @@ use serde::Serialize;
 use tauri::State;
 
 use crate::clock::{Clock, SystemClock};
+use crate::intelligence::pressure::{PressureRing, PressureSample};
 use crate::monitor::history::HistoryStore;
+use crate::optimize::engine::{SmartContext, SmartEngine, SmartOutcome};
 use crate::optimize::{ManualRunOutcome, ManualRunner};
 use crate::platform::SystemProvider;
 
@@ -121,6 +125,57 @@ pub async fn optimize_manual(
     })
     .await
     .map_err(|err| format!("optimization task failed to complete: {err}"))?
+}
+
+// ── Smart optimize (plan P4-T3) ────────────────────────────────────────────
+
+/// Pure core of `optimize_smart` so the seam is unit-testable without a
+/// Tauri runtime. Gathers the recent pressure ring snapshot plus live
+/// foreground/idle readings, builds a `SmartContext`, and delegates to
+/// `SmartEngine::run`. Only wholesale provider failures become `Err`;
+/// `Busy` and `NotTriggered` cross as structured values.
+pub fn optimize_smart_wire(
+    engine: &SmartEngine,
+    foreground_pid: Option<u32>,
+    user_idle_millis: u64,
+    now_millis: u64,
+    recent_samples: Vec<PressureSample>,
+) -> Result<SmartOutcome, String> {
+    let ctx = SmartContext {
+        now_millis,
+        foreground_pid,
+        user_idle_millis,
+        recent_samples,
+    };
+    engine.run(&ctx).map_err(|err| err.to_string())
+}
+
+/// `optimize_smart()` — one Smart Optimize pass.
+///
+/// Runs on a blocking thread for the same T+30 s reason as manual. The
+/// pressure ring is cloned under its lock before the blocking hop so the
+/// sampler can keep pushing without contention.
+#[tauri::command]
+pub async fn optimize_smart(
+    engine: State<'_, Arc<SmartEngine>>,
+    provider: State<'_, Arc<dyn SystemProvider>>,
+    pressure_ring: State<'_, PressureRing>,
+) -> Result<SmartOutcome, String> {
+    let engine = Arc::clone(&engine);
+    let provider = Arc::clone(&provider);
+    let pressure_ring = Arc::clone(&pressure_ring);
+    tauri::async_runtime::spawn_blocking(move || {
+        let recent: Vec<PressureSample> = pressure_ring.lock().iter().copied().collect();
+        optimize_smart_wire(
+            &engine,
+            provider.foreground_pid(),
+            provider.user_idle_millis(),
+            SystemClock.now_millis(),
+            recent,
+        )
+    })
+    .await
+    .map_err(|err| format!("smart optimization task failed to complete: {err}"))?
 }
 
 #[cfg(test)]

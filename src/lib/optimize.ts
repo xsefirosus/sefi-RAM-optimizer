@@ -80,3 +80,20 @@ export type ManualRunOutcome =
 export function runManualOptimization(pids?: number[]): Promise<ManualRunOutcome> {
   return invoke<ManualRunOutcome>("optimize_manual", { pids: pids ?? null });
 }
+
+/** Response of the `optimize_smart` command (plan P4-T3, spec Section 12). */
+export type SmartOutcome =
+  | { kind: "busy"; reason: string; retryAfterSecs: number }
+  | {
+      kind: "notTriggered";
+      current: string;
+      needed: string;
+      sustainedSecs: number;
+      requiredSecs: number;
+    }
+  | { kind: "report"; report: OptimizationReportDto; stoppedEarly: boolean };
+
+/** One Smart Optimize pass — triggered only under sustained HIGH+ pressure. */
+export function runSmartOptimization(): Promise<SmartOutcome> {
+  return invoke<SmartOutcome>("optimize_smart");
+}

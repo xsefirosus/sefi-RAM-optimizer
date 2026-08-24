@@ -8,14 +8,17 @@ pub mod platform;
 
 use std::sync::Arc;
 
+use parking_lot::Mutex;
 use tauri::Manager;
 
 use crate::clock::{Clock, SystemClock, ThreadSleeper};
+use crate::intelligence::pressure::PressureRing;
 use crate::monitor::history::HistoryStore;
 use crate::monitor::idle::IdleTracker;
 use crate::monitor::sampler::{Sampler, SamplerConfig};
 use crate::optimize::analyzer::{BeforeAfterAnalyzer, JsonFileRevertHistory};
 use crate::optimize::cooldown::{GlobalCooldown, JsonFileCooldownTracker};
+use crate::optimize::engine::SmartEngine;
 use crate::optimize::manual::{AnalyzerFactory, ManualRunner};
 use crate::optimize::risk_source::CollectorRiskSource;
 use crate::optimize::safety::SafetyManager;
@@ -35,7 +38,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             greet,
             commands::history_range,
-            commands::optimize_manual
+            commands::optimize_manual,
+            commands::optimize_smart
         ])
         .setup(|app| {
             // Single SystemProvider behind the trait seam — real on Windows,
@@ -86,6 +90,9 @@ pub fn run() {
                 revert_history.clone(),
             ));
 
+            // Shared global cooldown gating both manual and smart runs (spec §12).
+            let global = Arc::new(GlobalCooldown::new());
+
             // One fresh analyzer per measured trim; production measures in
             // real time against the same provider the sampler polls.
             let factory: AnalyzerFactory = {
@@ -102,24 +109,44 @@ pub fn run() {
             };
             let manual_runner = Arc::new(ManualRunner::new(
                 Arc::clone(&provider),
-                safety,
-                factory,
-                cooldowns,
-                Arc::new(GlobalCooldown::new()),
+                Arc::clone(&safety),
+                Arc::clone(&factory),
+                Arc::clone(&cooldowns),
+                Arc::clone(&global),
             ));
             app.manage(manual_runner);
 
             let config = SamplerConfig::default();
             // Per-PID idle tracking (plan P4-T1): fed by the sampler's
             // process-tier tick, read by ranking layers (P4-T2 onward).
-            let idle_tracker = Arc::new(parking_lot::Mutex::new(IdleTracker::new()));
+            let idle_tracker = Arc::new(Mutex::new(IdleTracker::new()));
             app.manage(Arc::clone(&idle_tracker));
+
+            // Pressure ring for Smart Optimize sustained-HIGH gate (plan P4-T3).
+            let pressure_ring: PressureRing =
+                Arc::new(Mutex::new(std::collections::VecDeque::new()));
+            app.manage(Arc::clone(&pressure_ring));
+
+            // Smart Optimize engine (plan P4-T3): same provider/safety/cooldowns
+            // plus ranking deps tied to live idle/exclusion state.
+            let smart_engine = Arc::new(SmartEngine::new(
+                Arc::clone(&provider),
+                Arc::clone(&safety),
+                Arc::clone(&factory),
+                Arc::clone(&cooldowns),
+                Arc::clone(&global),
+                Some(Arc::clone(&idle_tracker)),
+                Arc::clone(&exclusions),
+            ));
+            app.manage(smart_engine);
+
             let handle = Sampler::spawn(
                 app.handle().clone(),
                 Arc::clone(&provider),
                 config,
                 Some(history),
-                Some(idle_tracker),
+                Some(Arc::clone(&idle_tracker)),
+                Some(Arc::clone(&pressure_ring)),
             );
 
             // Managed state: sampler handle owns the background thread for the

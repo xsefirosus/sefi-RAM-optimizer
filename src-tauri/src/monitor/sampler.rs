@@ -27,7 +27,7 @@ use std::time::{Duration, Instant, SystemTime};
 use parking_lot::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::intelligence::pressure::{self, classify};
+use crate::intelligence::pressure::{self, classify, PressureRing};
 use crate::monitor::history::HistorySample;
 use crate::monitor::history::HistoryStore;
 use crate::monitor::idle::IdleTracker;
@@ -164,17 +164,22 @@ impl Sampler {
     /// When `idle` is `Some`, every successful process enumeration is fed
     /// into that shared [`IdleTracker`] (plan P4-T1) so ranking layers can
     /// look up demonstrated per-PID idle without a second enumeration.
+    ///
+    /// When `pressure` is `Some`, every successful memory snapshot classifies
+    /// pressure and pushes `(timestamp, level)` into that ring (plan P4-T3)
+    /// so the Smart Optimize engine can test sustained HIGH+ without polling.
     pub fn spawn(
         app: AppHandle,
         provider: Arc<dyn SystemProvider>,
         config: SamplerConfig,
         history: Option<Arc<HistoryStore>>,
         idle: Option<Arc<Mutex<IdleTracker>>>,
+        pressure: Option<PressureRing>,
     ) -> SamplerHandle {
         let (tx, rx) = mpsc::channel::<()>();
         let join = thread::Builder::new()
             .name("sefiram-sampler".into())
-            .spawn(move || sampler_loop(app, provider, config, rx, history, idle))
+            .spawn(move || sampler_loop(app, provider, config, rx, history, idle, pressure))
             .expect("sampler thread spawn failed");
         SamplerHandle {
             shutdown_tx: tx,
@@ -193,6 +198,7 @@ impl Sampler {
         is_hidden: F,
         history: Option<Arc<HistoryStore>>,
         idle: Option<Arc<Mutex<IdleTracker>>>,
+        pressure: Option<PressureRing>,
     ) -> SamplerHandle
     where
         F: Fn(&AppHandle) -> bool + Send + 'static,
@@ -201,7 +207,9 @@ impl Sampler {
         let join = thread::Builder::new()
             .name("sefiram-sampler-test".into())
             .spawn(move || {
-                sampler_loop_with_hidden(app, provider, config, rx, is_hidden, history, idle)
+                sampler_loop_with_hidden(
+                    app, provider, config, rx, is_hidden, history, idle, pressure,
+                )
             })
             .expect("sampler thread spawn failed");
         SamplerHandle {
@@ -261,6 +269,7 @@ fn sampler_loop(
     shutdown: mpsc::Receiver<()>,
     history: Option<Arc<HistoryStore>>,
     idle: Option<Arc<Mutex<IdleTracker>>>,
+    pressure: Option<PressureRing>,
 ) {
     sampler_loop_with_hidden(
         app,
@@ -270,9 +279,11 @@ fn sampler_loop(
         is_window_hidden,
         history,
         idle,
+        pressure,
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sampler_loop_with_hidden<F>(
     app: AppHandle,
     provider: Arc<dyn SystemProvider>,
@@ -281,6 +292,7 @@ fn sampler_loop_with_hidden<F>(
     is_hidden: F,
     history: Option<Arc<HistoryStore>>,
     idle: Option<Arc<Mutex<IdleTracker>>>,
+    pressure: Option<PressureRing>,
 ) where
     F: Fn(&AppHandle) -> bool,
 {
@@ -311,11 +323,29 @@ fn sampler_loop_with_hidden<F>(
                     // Feed the three-tier history store (plan P2-T7). A store
                     // failure is logged and never breaks the sampling loop —
                     // live tiles keep working even if persistence degrades.
+                    let ts_ms = epoch_ms_now();
                     if let Some(store) = &history {
-                        let ts_ms = epoch_ms_now();
                         let sample = history_sample_from_snapshot(&snapshot, ts_ms);
                         if let Err(err) = store.push_sample(sample) {
                             tracing::warn!(error = %err, "failed to record history sample");
+                        }
+                    }
+                    // Feed the Smart Optimize pressure ring (plan P4-T3) — same
+                    // snapshot, same timestamp, keeps engine trigger honest.
+                    if let Some(ring) = &pressure {
+                        let inputs = pressure::inputs_from_snapshot(&snapshot);
+                        let level = classify(&inputs);
+                        let mut guard = ring.lock();
+                        guard.push_back((ts_ms, level));
+                        let cutoff = ts_ms.saturating_sub(60_000);
+                        while guard
+                            .front()
+                            .is_some_and(|(front_ts, _)| *front_ts < cutoff)
+                        {
+                            guard.pop_front();
+                        }
+                        while guard.len() > 120 {
+                            guard.pop_front();
                         }
                     }
                 }

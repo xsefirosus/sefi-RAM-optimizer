@@ -390,6 +390,20 @@ impl SafetyManager {
     }
 }
 
+impl SafetyManager {
+    /// Expose risk classification for ranking layers (pure delegation).
+    #[must_use]
+    pub fn classify_risk(&self, snapshot: &ProcessSnapshot) -> RiskLevel {
+        self.risk.classify(snapshot)
+    }
+
+    /// Whether this executable path was classified `REVERTED` recently.
+    #[must_use]
+    pub fn is_recently_reverted(&self, exe_path: &str, now_millis: u64) -> bool {
+        self.reverts.recently_reverted(exe_path, now_millis)
+    }
+}
+
 /// Whether the process shows measurable CPU activity above the shared idle
 /// threshold. Absence of a CPU reading is no-evidence, not busyness.
 fn is_measurably_busy(p: &ProcessSnapshot) -> bool {

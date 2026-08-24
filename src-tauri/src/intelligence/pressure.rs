@@ -25,6 +25,10 @@
 //! same way rather than being silently coerced to a band.
 
 use std::cmp::Ordering;
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+use parking_lot::Mutex;
 
 use crate::intelligence::thresholds::{
     HYSTERESIS_DEESCALATE_SECS, HYSTERESIS_ESCALATE_SECS, PRESSURE_AVAILABLE_MB_CRITICAL,
@@ -38,6 +42,12 @@ use crate::intelligence::thresholds::{
     PRESSURE_WORKING_SET_RATIO_HIGH, PRESSURE_WORKING_SET_RATIO_LOW,
     PRESSURE_WORKING_SET_RATIO_MODERATE,
 };
+
+/// One pressure sample: timestamp millis + level (plan P4-T3 ring).
+pub type PressureSample = (u64, PressureLevel);
+
+/// Shared ring for Smart Optimize sustained-HIGH gate (plan P4-T3).
+pub type PressureRing = Arc<Mutex<VecDeque<PressureSample>>>;
 
 /// Memory pressure classification (spec Section 8).
 ///

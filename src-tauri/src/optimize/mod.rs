@@ -17,6 +17,7 @@
 
 pub mod analyzer;
 pub mod cooldown;
+pub mod engine;
 pub mod entry;
 pub mod manual;
 pub mod risk_source;
@@ -36,6 +37,10 @@ pub use self::analyzer::{
 };
 pub use self::cooldown::{
     CooldownStoreError, GlobalBlockReason, GlobalCooldown, JsonFileCooldownTracker, NotReady,
+};
+pub use self::engine::{
+    is_sustained_high, push_pressure_sample, PressureSample, SmartContext, SmartEngine, SmartError,
+    SmartOutcome,
 };
 pub use self::entry::{evaluate_for_entry_point, EntryPoint};
 pub use self::manual::{

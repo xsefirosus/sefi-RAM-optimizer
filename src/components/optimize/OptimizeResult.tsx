@@ -48,9 +48,11 @@ function pressureLabel(reading: MemoryReadingDto): string {
 
 export function OptimizeResult({
   report,
+  stoppedEarly,
   onClose,
 }: {
   report: OptimizationReportDto;
+  stoppedEarly?: boolean;
   onClose?: () => void;
 }) {
   const [skipsOpen, setSkipsOpen] = useState(false);
@@ -68,6 +70,7 @@ export function OptimizeResult({
         Optimization complete. {report.optimizedCount} processes optimized,{" "}
         {report.skipped.length} skipped.
         {minimal ? " Minimal improvement." : ""}
+        {stoppedEarly ? " Stopped early — pressure improved." : ""}
       </p>
 
       <div className="flex items-center gap-3">
@@ -202,6 +205,17 @@ export function OptimizeResult({
         >
           Windows is already managing memory efficiently. Optimization produced
           minimal improvement.
+        </p>
+      )}
+
+      {/* Smart Optimize early-stop (spec Section 12): stopped as soon as
+          pressure improved one level. */}
+      {stoppedEarly && (
+        <p
+          data-testid="stopped-early-note"
+          className="mt-3 rounded-lg border border-sky-500/20 bg-sky-500/10 px-3 py-2 text-sm text-sky-300"
+        >
+          Stopped early — pressure improved one level. No further trimming needed.
         </p>
       )}
     </section>
