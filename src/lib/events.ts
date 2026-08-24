@@ -9,7 +9,10 @@
 
 export const MEMORY_SNAPSHOT_EVENT = "memory://snapshot" as const;
 export const PROCESS_SNAPSHOT_EVENT = "process://snapshot" as const;
+/** SefiRAM's own metrics, emitted by the sampler's memory-tier tick (P6-T2). */
+export const SELF_METRICS_EVENT = "self://metrics" as const;
 
 export type SamplerEventName =
   | typeof MEMORY_SNAPSHOT_EVENT
-  | typeof PROCESS_SNAPSHOT_EVENT;
+  | typeof PROCESS_SNAPSHOT_EVENT
+  | typeof SELF_METRICS_EVENT;

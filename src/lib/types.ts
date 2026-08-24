@@ -102,3 +102,18 @@ export interface TrimOutcome {
   postWorkingSetBytes: number | null;
   error: ProviderError | null;
 }
+
+/**
+ * SefiRAM's own resource metrics for the self-monitoring panel
+ * (plan P6-T2, spec Section 24 budget block). TS mirror of
+ * `monitor/self_monitor.rs` `SelfMetrics`, 1:1 camelCase.
+ *
+ * `null` = not yet observed or unreadable — renders as "—", never zero.
+ */
+export interface SelfMetrics {
+  /** This process's identifier; always known. */
+  pid: number;
+  workingSetBytes: number | null;
+  cpuPercent: number | null;
+  uptimeSecs: number | null;
+}

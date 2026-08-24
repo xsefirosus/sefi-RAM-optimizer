@@ -85,6 +85,7 @@ pub fn run() {
             commands::optimize_smart,
             commands::get_health_summary,
             commands::get_growth_verdicts,
+            commands::get_self_metrics,
             commands::get_settings,
             commands::set_settings,
             commands::request_elevation,
@@ -262,6 +263,14 @@ pub fn run() {
             let growth_tracker: Arc<Mutex<GrowthTracker>> =
                 Arc::new(Mutex::new(GrowthTracker::new()));
             app.manage(Arc::clone(&growth_tracker));
+
+            // Self-monitoring panel (plan P6-T2, spec Section 24): managed
+            // BEFORE the sampler spawns so its memory-tier tick finds it via
+            // try_state on the very first iteration and the panel has data
+            // from the first emitted event onward.
+            let self_monitor: Arc<Mutex<monitor::self_monitor::SelfMonitor>> =
+                Arc::new(Mutex::new(monitor::self_monitor::SelfMonitor::new()));
+            app.manage(Arc::clone(&self_monitor));
 
             // Smart Optimize engine (plan P4-T3): same provider/safety/cooldowns
             // plus ranking deps tied to live idle/exclusion state.

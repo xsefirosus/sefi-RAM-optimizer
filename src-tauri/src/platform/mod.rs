@@ -40,6 +40,30 @@ pub use self::windows::WindowsProvider;
 #[cfg(windows)]
 pub use self::windows::current_process_elevated;
 
+/// One reading of THIS process (working set, CPU totals, start time, cores)
+/// for the self-monitoring panel (plan P6-T2, spec Section 24). Re-exported
+/// through this module so consumers above the seam never reference the
+/// submodule path (no-leak rule, spec Section 4).
+#[cfg(windows)]
+pub use self::windows::read_self_process;
+
+/// Non-Windows stub mirroring the Windows reader's honesty: per-field
+/// absence (`None`), a real pid and core count where stdlib provides them,
+/// never fabricated metrics.
+#[cfg(not(windows))]
+pub fn read_self_process() -> types::SelfProcessReading {
+    types::SelfProcessReading {
+        pid: std::process::id(),
+        logical_cores: std::thread::available_parallelism()
+            .map(|n| n.get() as u32)
+            .unwrap_or(1),
+        working_set_bytes: None,
+        start_time_ms: None,
+        kernel_100ns: None,
+        user_100ns: None,
+    }
+}
+
 /// Relaunch THIS executable with the `runas` verb plus the relaunch marker
 /// argument (spec Section 25 rule 4). Reachable only from the explicit
 /// user-initiated command — nothing in startup, sampling, or optimization

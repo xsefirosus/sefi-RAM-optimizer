@@ -40,6 +40,8 @@ use crate::platform::SystemProvider;
 pub const MEMORY_EVENT: &str = "memory://snapshot";
 /// Tauri event name for process-list snapshots.
 pub const PROCESS_EVENT: &str = "process://snapshot";
+/// Tauri event name for SefiRAM's own metrics (plan P6-T2, spec Section 24).
+pub const SELF_METRICS_EVENT: &str = "self://metrics";
 
 /// Allowed memory intervals in milliseconds (spec Section 5).
 pub const MEMORY_INTERVALS_MS: [u64; 4] = [500, 1000, 2000, 5000];
@@ -401,6 +403,25 @@ fn sampler_loop_with_hidden<F>(
                     // P5-T1: throttled tray tooltip/menu update from the same snapshot that drives chart + pressure.
                     // Best-effort — tray may not exist in tests/headless.
                     let _ = crate::tray::try_update_tray_from_snapshot(&app, &snapshot);
+                    // P6-T2: sample SefiRAM itself on the SAME tick — the
+                    // self-monitoring panel (spec Section 24) gets live data
+                    // with no new polling loop anywhere. Missing managed
+                    // state = skip (tests/headless), like every other
+                    // best-effort consumer in this loop.
+                    if let Some(monitor) =
+                        app.try_state::<std::sync::Arc<Mutex<crate::monitor::self_monitor::SelfMonitor>>>()
+                    {
+                        let now = Instant::now();
+                        let reading = crate::platform::read_self_process();
+                        let metrics = {
+                            let mut guard = monitor.lock();
+                            guard.observe(&reading, now, epoch_ms_now());
+                            guard.snapshot()
+                        };
+                        if let Err(err) = app.emit(SELF_METRICS_EVENT, &metrics) {
+                            tracing::warn!(error = %err, "failed to emit self://metrics");
+                        }
+                    }
                     if let Err(err) = app.emit(MEMORY_EVENT, &snapshot) {
                         tracing::warn!(error = %err, "failed to emit memory://snapshot");
                     }

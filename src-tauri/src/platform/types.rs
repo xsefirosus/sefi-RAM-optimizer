@@ -157,6 +157,32 @@ pub struct ProcessSnapshot {
     pub start_time_ms: Option<u64>,
 }
 
+/// One reading of THIS process (SefiRAM itself) for the self-monitoring
+/// panel (plan P6-T2, spec Section 24 budget block).
+///
+/// Plain data only, same honesty rules as every snapshot type: a field with
+/// no readable documented source is `None` (rendered as `—`), never zero.
+/// The consumer (`monitor/self_monitor.rs`) turns consecutive readings into
+/// CPU deltas; this type carries exactly what one OS read yields.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SelfProcessReading {
+    /// This process's identifier (`std::process::id()`); always known.
+    pub pid: u32,
+    /// Logical core count from the same source enumeration uses
+    /// (`GetNativeSystemInfo`) — the CPU-percent denominator.
+    pub logical_cores: u32,
+    /// Own working set in bytes (`GetProcessMemoryInfo` on the
+    /// `GetCurrentProcess` pseudo-handle); `None` when the read failed.
+    pub working_set_bytes: Option<u64>,
+    /// Process start time, Unix epoch milliseconds (module timestamp rule).
+    pub start_time_ms: Option<u64>,
+    /// Cumulative kernel-mode CPU time in 100-ns units (`GetProcessTimes`).
+    pub kernel_100ns: Option<u64>,
+    /// Cumulative user-mode CPU time in 100-ns units (`GetProcessTimes`).
+    pub user_100ns: Option<u64>,
+}
+
 /// Detail-view payload (plan P1-T1): a full [`ProcessSnapshot`] flattened into
 /// the same JSON object plus lazily resolved fields (spec Sections 5 and 18).
 /// Publisher/authenticode resolution never runs during enumeration.

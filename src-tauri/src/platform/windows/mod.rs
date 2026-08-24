@@ -201,6 +201,95 @@ fn query_process_times(handle: &SafeHandle) -> (Option<u64>, Option<u64>, Option
     (start_ms, Some(kernel_100), Some(user_100))
 }
 
+/// One honest reading of THIS process for the self-monitoring panel
+/// (plan P6-T2, spec Section 24 budget block).
+///
+/// Sources, all documented and all on SefiRAM's OWN process via the
+/// `GetCurrentProcess()` **pseudo-handle**:
+///
+/// * Working set: `GetProcessMemoryInfo` → `PROCESS_MEMORY_COUNTERS_EX`
+///   (same documented source enumeration uses, so the self-panel and the
+///   process table can never disagree about what "working set" means).
+/// * Kernel/user CPU totals + start time: one `GetProcessTimes` call — the
+///   same reader [`query_process_times`] uses for every enumerated row.
+/// * Core count: `GetNativeSystemInfo`, the same denominator CpuTracker uses.
+///
+/// The pseudo-handle needs no close (documented), so deliberately NO
+/// `SafeHandle` is involved here — closing a pseudo-handle is meaningless,
+/// and wrapping it would teach `Drop` to close something it must not.
+/// Every field degrades to `None` when its read fails; the function itself
+/// is infallible because a failed self-read is per-field data absence in the
+/// panel (`—`), never a provider error worth failing anything over.
+pub fn read_self_process() -> crate::platform::types::SelfProcessReading {
+    let pid = std::process::id();
+    let logical_cores = logical_core_count();
+
+    // Pseudo-handle: documented as requiring no close. Never wrapped.
+    let process_handle = unsafe { GetCurrentProcess() };
+
+    let working_set_bytes = (|| {
+        let mut counters = PROCESS_MEMORY_COUNTERS_EX {
+            cb: size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32,
+            PageFaultCount: 0,
+            PeakWorkingSetSize: 0,
+            WorkingSetSize: 0,
+            QuotaPeakPagedPoolUsage: 0,
+            QuotaPagedPoolUsage: 0,
+            QuotaPeakNonPagedPoolUsage: 0,
+            QuotaNonPagedPoolUsage: 0,
+            PagefileUsage: 0,
+            PeakPagefileUsage: 0,
+            PrivateUsage: 0,
+        };
+        unsafe {
+            GetProcessMemoryInfo(
+                process_handle,
+                (&mut counters as *mut PROCESS_MEMORY_COUNTERS_EX).cast(),
+                counters.cb,
+            )
+        }
+        .ok()?;
+        Some(counters.WorkingSetSize as u64)
+    })();
+
+    let (start_time_ms, kernel_100ns, user_100ns) = {
+        // Direct GetProcessTimes on the pseudo-handle; same FILETIME → Unix
+        // conversion as query_process_times but without SafeHandle plumbing.
+        let mut creation = FILETIME::default();
+        let mut exit = FILETIME::default();
+        let mut kernel = FILETIME::default();
+        let mut user = FILETIME::default();
+        if unsafe {
+            GetProcessTimes(
+                process_handle,
+                &mut creation,
+                &mut exit,
+                &mut kernel,
+                &mut user,
+            )
+        }
+        .is_err()
+        {
+            (None, None, None)
+        } else {
+            (
+                filetime_to_unix_millis(creation),
+                Some((u64::from(kernel.dwHighDateTime) << 32) | u64::from(kernel.dwLowDateTime)),
+                Some((u64::from(user.dwHighDateTime) << 32) | u64::from(user.dwLowDateTime)),
+            )
+        }
+    };
+
+    crate::platform::types::SelfProcessReading {
+        pid,
+        logical_cores,
+        working_set_bytes,
+        start_time_ms,
+        kernel_100ns,
+        user_100ns,
+    }
+}
+
 impl SystemProvider for WindowsProvider {
     /// Static host description gathered from documented sources only (module
     /// docs table). Fails with [`ProviderError`] mapped from the failing

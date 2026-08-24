@@ -341,6 +341,23 @@ pub fn get_growth_verdicts(growth: State<'_, Arc<Mutex<GrowthTracker>>>) -> Vec<
     growth_wires_from_tracker(&growth.lock())
 }
 
+// ── Self-monitoring (plan P6-T2, spec Section 24) ────────────────────────────
+
+/// `get_self_metrics()` — SefiRAM's own working set, CPU and uptime from the
+/// latest sampler-tracked values ("If a RAM optimizer cannot show its own
+/// numbers, it has no credibility").
+///
+/// Total by contract: before the first sample the wire honestly carries
+/// `pid` plus null metrics (`—` in the UI), never an error string and never
+/// fabricated zeros. Live updates arrive via the `self://metrics` event; this
+/// command exists for first paint after mount.
+#[tauri::command]
+pub fn get_self_metrics(
+    monitor: State<'_, Arc<Mutex<crate::monitor::self_monitor::SelfMonitor>>>,
+) -> crate::monitor::self_monitor::SelfMetrics {
+    monitor.lock().snapshot()
+}
+
 /// `optimize_smart()` — one Smart Optimize pass.
 ///
 /// Runs on a blocking thread for the same T+30 s reason as manual. The
@@ -1087,5 +1104,63 @@ mod tests {
     #[test]
     fn relaunch_marker_argument_is_stable() {
         assert_eq!(RELAUNCH_ARG, "--elevated-relaunch");
+    }
+
+    // ── self-monitoring seam (P6-T2) ─────────────────────────────────────────
+
+    use crate::monitor::self_monitor::{SelfMetrics, SelfMonitor};
+    use crate::platform::types::SelfProcessReading;
+
+    /// P6-T2 command seam with a KNOWN working set: a synthetic reading of
+    /// 64 MiB observed twice (baseline + 100 ms CPU over 1 s on 4 cores)
+    /// must surface through the wire as exactly those values — this is what
+    /// `get_self_metrics` returns after locking the managed monitor.
+    #[test]
+    fn get_self_metrics_seam_carries_known_working_set_and_cpu() {
+        const MIB: u64 = 1024 * 1024;
+        let mut monitor = SelfMonitor::new();
+        let baseline = SelfProcessReading {
+            pid: std::process::id(),
+            logical_cores: 4,
+            working_set_bytes: Some(64 * MIB),
+            start_time_ms: Some(1_700_000_000_000),
+            kernel_100ns: Some(0),
+            user_100ns: Some(0),
+        };
+        monitor.observe_at_wall(&baseline, 0, 1_700_000_000_000);
+        let next = SelfProcessReading {
+            working_set_bytes: Some(64 * MIB + 512 * 1024),
+            kernel_100ns: Some(1_000_000), // +100 ms CPU
+            ..baseline.clone()
+        };
+        // Wall +1 s (100-ns units) → cpu_percent = 100 ms / (1000 ms × 4) = 2.5%.
+        monitor.observe_at_wall(&next, 10_000_000, 1_700_000_001_000);
+
+        let wire: SelfMetrics = monitor.snapshot();
+        assert_eq!(wire.pid, std::process::id());
+        assert_eq!(
+            wire.working_set_bytes,
+            Some(64 * MIB + 512 * 1024),
+            "latest tracked value wins"
+        );
+        assert!((wire.cpu_percent.unwrap() - 2.5).abs() < 0.001);
+        assert_eq!(wire.uptime_secs, Some(1));
+    }
+
+    /// The wire shape is pinned byte-level against the TS mirror in
+    /// `src/lib/types.ts` (`SelfMetrics`) so it can never drift.
+    #[test]
+    fn self_metrics_wire_shapes_are_camel_case_with_nulls() -> Result<(), serde_json::Error> {
+        let json = serde_json::to_string(&SelfMetrics {
+            pid: 4242,
+            working_set_bytes: Some(67_108_864),
+            cpu_percent: None,
+            uptime_secs: None,
+        })?;
+        assert_eq!(
+            json, r#"{"pid":4242,"workingSetBytes":67108864,"cpuPercent":null,"uptimeSecs":null}"#,
+            "{json}"
+        );
+        Ok(())
     }
 }

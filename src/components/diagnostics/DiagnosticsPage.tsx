@@ -1,11 +1,12 @@
 /**
  * Diagnostics page (plan P6-T1, spec Section 24).
  *
- * Sections: Physical Memory / Kernel / Commit / Pagefile metric cards plus
- * the sortable-filterable process table. Every value comes from the same
- * `memory://snapshot` stream the dashboard uses — the existing
- * useMemoryStream/useProcessStream hooks are reused verbatim, so this page
- * adds NO new polling and NO new Tauri command.
+ * Sections: Physical Memory / Kernel / Commit / Pagefile metric cards, the
+ * sortable-filterable process table, and (since P6-T2) the SefiRAM
+ * Self-Monitor card showing SefiRAM's own working set/CPU against the
+ * Section 24 budgets. The §24 metric cards reuse the same
+ * `memory://snapshot` stream as the dashboard; the self-monitor uses its own
+ * `self://metrics` stream + `get_self_metrics` first-paint invoke.
  *
  * Honesty contract (spec Section 6): a metric with no documented source is
  * an em dash plus the centralized unavailability tooltip — never zero,
@@ -16,11 +17,14 @@
  */
 
 import { DiagnosticsProcessTable } from "./DiagnosticsProcessTable";
+import { MetricCard, MetricRow } from "./MetricCard";
+import { SelfMonitorPanel } from "./SelfMonitorPanel";
 import { UNAVAILABLE_METRIC_TOOLTIP } from "../../lib/diagnostics";
 import { DASH, formatBytes, formatPercent, ratioPercent } from "../../lib/format";
 import { useMemoryStream } from "../../hooks/useMemoryStream";
 import { useProcessStream } from "../../hooks/useProcessStream";
-import type { MemorySnapshot, ProcessSnapshot } from "../../lib/types";
+import { useSelfMetrics } from "../../hooks/useSelfMetrics";
+import type { MemorySnapshot, ProcessSnapshot, SelfMetrics } from "../../lib/types";
 
 /** Em dash + (?) tooltip trigger explaining WHY a metric cannot be shown. */
 export function UnavailableMetric() {
@@ -36,61 +40,21 @@ export function UnavailableMetric() {
   );
 }
 
-/** One labelled metric row inside a card. */
-function MetricRow({
-  label,
-  children,
-  testId,
-}: {
-  label: string;
-  children: React.ReactNode;
-  testId?: string;
-}) {
-  return (
-    <div
-      className="flex items-baseline justify-between gap-4 border-b border-white/[0.04] py-1.5 last:border-b-0"
-      data-testid={testId}
-    >
-      <dt className="text-xs text-zinc-400">{label}</dt>
-      <dd className="text-sm font-medium tabular-nums text-zinc-100">{children}</dd>
-    </div>
-  );
-}
-
-/** One Fluent-style diagnostics card with its spec §24 heading. */
-function MetricCard({
-  title,
-  children,
-}: {
-  title: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <section
-      aria-labelledby={`diagnostics-${title.toLowerCase().replace(/\s+/g, "-")}-heading`}
-      className="rounded-xl border border-white/10 bg-white/[0.04] px-5 py-4 backdrop-blur-xl shadow-[0_8px_32px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.05)]"
-    >
-      <h2
-        id={`diagnostics-${title.toLowerCase().replace(/\s+/g, "-")}-heading`}
-        className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400"
-      >
-        {title}
-      </h2>
-      <dl>{children}</dl>
-    </section>
-  );
-}
-
 type Props = {
   snapshot: MemorySnapshot | null;
   processes: ProcessSnapshot[] | null;
+  /**
+   * SefiRAM's own metrics (P6-T2). Optional so existing pure-props call
+   * sites keep compiling; absent = the panel renders honest dashes.
+   */
+  selfMetrics?: SelfMetrics | null;
 };
 
 /**
  * Presentational core: pure props so the snapshot→UI seam is directly
  * testable without a Tauri event loop.
  */
-export function DiagnosticsSections({ snapshot, processes }: Props) {
+export function DiagnosticsSections({ snapshot, processes, selfMetrics }: Props) {
   const commitPct =
     snapshot?.commitPercentage ??
     ratioPercent(snapshot?.commitUsageBytes ?? null, snapshot?.commitLimitBytes ?? null);
@@ -168,6 +132,11 @@ export function DiagnosticsSections({ snapshot, processes }: Props) {
         </MetricCard>
       </div>
 
+      {/* P6-T2: SefiRAM's own budget, enforced not aspirational (§24). */}
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
+        <SelfMonitorPanel metrics={selfMetrics ?? null} />
+      </div>
+
       <DiagnosticsProcessTable processes={processes} />
     </div>
   );
@@ -175,10 +144,18 @@ export function DiagnosticsSections({ snapshot, processes }: Props) {
 
 /**
  * Live container: subscribes through the SAME event-stream hooks the
- * dashboard uses (no polling loop of any kind here).
+ * dashboard uses (no polling loop of any kind here) plus the self://metrics
+ * stream for SefiRAM's own numbers (P6-T2).
  */
 export function DiagnosticsPage() {
   const { snapshot } = useMemoryStream();
   const { processes } = useProcessStream();
-  return <DiagnosticsSections snapshot={snapshot} processes={processes} />;
+  const { metrics } = useSelfMetrics();
+  return (
+    <DiagnosticsSections
+      snapshot={snapshot}
+      processes={processes}
+      selfMetrics={metrics}
+    />
+  );
 }
