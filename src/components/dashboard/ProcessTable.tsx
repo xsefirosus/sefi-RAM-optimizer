@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import type { ProcessSnapshot } from "../../lib/types";
+import { REQUIRES_ELEVATION_TOOLTIP } from "../../lib/elevation";
 import { DASH, formatBytes, formatCpu } from "../../lib/format";
 
 type Props = {
@@ -17,6 +18,22 @@ function sortByWorkingSetDesc(list: ProcessSnapshot[]): ProcessSnapshot[] {
 export function topTen(list: ProcessSnapshot[] | null): ProcessSnapshot[] {
   if (!list || list.length === 0) return [];
   return sortByWorkingSetDesc(list).slice(0, 10);
+}
+
+/** Inline per-row affordance for access-denied rows (spec §18 + §25). */
+function RequiresElevationChip() {
+  return (
+    <span
+      data-testid="requires-elevation"
+      title={REQUIRES_ELEVATION_TOOLTIP}
+      className="ml-2 inline-flex max-w-[220px] items-center gap-1 truncate rounded-full border border-white/10 bg-white/[0.06] px-2 py-0.5 align-middle text-[11px] font-medium text-zinc-300"
+    >
+      <svg aria-hidden className="h-3 w-3 shrink-0" viewBox="0 0 16 16" fill="currentColor">
+        <path d="M4 6a4 4 0 1 1 8 0v1h.5A1.5 1.5 0 0 1 14 8.5v5A1.5 1.5 0 0 1 12.5 15h-9A1.5 1.5 0 0 1 2 13.5v-5A1.5 1.5 0 0 1 3.5 7H4V6Zm5 1V6a1 1 0 1 0-2 0v1h2Z" />
+      </svg>
+      Requires elevation
+    </span>
+  );
 }
 
 export function ProcessTable({ processes }: Props) {
@@ -72,6 +89,7 @@ export function ProcessTable({ processes }: Props) {
                 >
                   <td className="px-4 py-2.5 font-medium text-zinc-100 max-w-[260px] truncate" role="gridcell" title={p.name}>
                     {p.name || DASH}
+                    {p.accessDenied ? <RequiresElevationChip /> : null}
                   </td>
                   <td className="px-4 py-2.5 tabular-nums text-zinc-300" role="gridcell">
                     {p.pid}

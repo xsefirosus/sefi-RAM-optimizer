@@ -116,6 +116,9 @@ pub(crate) use self::process::trim_working_set;
 mod risk;
 pub use self::risk::risk_signals;
 
+mod elevation;
+pub use self::elevation::{relaunch_current_exe_elevated, RELAUNCH_ARG};
+
 /// Upper bound for one registry value read; every value this task reads is
 /// far below it (strings ≤ 128 bytes, `PagingFiles` lists a handful of short
 /// lines). Growing past the bound maps to `Os(ERROR_MORE_DATA)` instead of
@@ -974,6 +977,13 @@ fn query_handle_count(handle: &SafeHandle) -> Option<u32> {
     } else {
         None
     }
+}
+
+/// Public elevation seam (plan P5-T5): whether the current process token is
+/// elevated (administrator). Delegates to the P1-T4 TokenElevation reader so
+/// the standalone read and the `system_info` flag can never disagree.
+pub fn current_process_elevated() -> Result<bool, ProviderError> {
+    query_elevation()
 }
 
 /// Whether the current process token is elevated (administrator).

@@ -11,6 +11,7 @@ import {
 } from "../../lib/optimize";
 import type { MemorySnapshot } from "../../lib/types";
 import { MemoryHistoryChart } from "../charts/MemoryHistoryChart";
+import { ElevationSection } from "../diagnostics/ElevationSection";
 import { OptimizeResult } from "../optimize/OptimizeResult";
 import { MemoryTiles } from "./MemoryTiles";
 import { ProcessTable } from "./ProcessTable";
@@ -199,6 +200,9 @@ export function Dashboard() {
 
       <MemoryHistoryChart />
       <ProcessTable processes={processes} />
+      {/* Privileges section (P5-T5): the single user-initiated route to an
+          elevated relaunch, behind the spec §25 explain-dialog. */}
+      <ElevationSection />
       {/* a11y live region for screen readers when data updates */}
       <div className="sr-only" aria-live="polite" aria-atomic="false">
         {snapshot

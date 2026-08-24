@@ -487,6 +487,70 @@ fn optimization_done_enabled(app: &AppHandle) -> bool {
         .unwrap_or(true)
 }
 
+// ── Elevation (plan P5-T5, spec Section 25 model) ────────────────────────────
+
+/// Delay before the unelevated instance exits after a CONFIRMED relaunch.
+/// Long enough for this command's response to reach the webview first; short
+/// enough that two instances never meaningfully overlap. The exit is part of
+/// what the confirm dialog describes ("this window closes").
+const RELAUNCH_EXIT_DELAY_MS: u64 = 800;
+
+/// Wire shape of a relaunch attempt (internally tagged `status`, camelCase):
+/// `{status:"launched"} | {status:"declinedByUser"} | {status:"failed",reason}`.
+/// A declined UAC prompt is a VALUE here — the command itself never returns
+/// `Err` and never panics, so the UI can always render an honest line.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum ElevationResultWire {
+    Launched,
+    DeclinedByUser,
+    Failed { reason: String },
+}
+
+/// Pure core of the elevation commands so the mapping is testable without a
+/// runtime: structured outcome → wire enum, one arm each.
+pub fn elevation_wire(outcome: &crate::platform::ElevationLaunchOutcome) -> ElevationResultWire {
+    match outcome {
+        crate::platform::ElevationLaunchOutcome::Launched => ElevationResultWire::Launched,
+        crate::platform::ElevationLaunchOutcome::DeclinedByUser => {
+            ElevationResultWire::DeclinedByUser
+        }
+        crate::platform::ElevationLaunchOutcome::Failed { reason } => ElevationResultWire::Failed {
+            reason: reason.clone(),
+        },
+    }
+}
+
+/// `request_elevation()` — relaunch SefiRAM elevated (spec Section 25 rule 4).
+///
+/// Called ONLY from the explicit user click behind the explain-dialog; there
+/// is no startup path, timer, or tray trigger anywhere in this codebase.
+/// On a confirmed launch, the unelevated instance schedules its own graceful
+/// exit so exactly one instance remains (the dialog says so up front).
+#[tauri::command]
+pub fn request_elevation(app: AppHandle) -> ElevationResultWire {
+    let outcome = crate::platform::request_elevated_relaunch();
+    let wire = elevation_wire(&outcome);
+    if matches!(outcome, crate::platform::ElevationLaunchOutcome::Launched) {
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(RELAUNCH_EXIT_DELAY_MS));
+            handle.exit(0);
+        });
+    }
+    tracing::info!(?outcome, "user-initiated elevation relaunch attempted");
+    wire
+}
+
+/// `get_elevation_status()` — whether THIS process already runs with an
+/// administrator token (`TokenElevation`), so the button can honestly say
+/// "already elevated" instead of offering a pointless second UAC round-trip.
+#[tauri::command]
+pub fn get_elevation_status() -> Result<bool, String> {
+    crate::platform::current_process_elevated()
+        .map_err(|err| format!("elevation status unavailable: {err}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -969,5 +1033,58 @@ mod tests {
             }
             other => panic!("expected structured Busy, got {other:?}"),
         }
+    }
+
+    // ── elevation seam (P5-T5) ───────────────────────────────────────────────
+
+    use crate::platform::{ElevationLaunchOutcome, RELAUNCH_ARG};
+
+    /// The relaunch response is a tagged union over `status` with camelCase
+    /// keys — pinned byte-level so the TS mirror in src/lib/elevation.ts can
+    /// never drift. A declined UAC prompt serializes as its own status, not
+    /// an error string.
+    #[test]
+    fn elevation_wire_shapes_are_tagged_camel_case() -> Result<(), serde_json::Error> {
+        let launched = serde_json::to_string(&elevation_wire(&ElevationLaunchOutcome::Launched))?;
+        assert_eq!(launched, r#"{"status":"launched"}"#, "{launched}");
+
+        let declined =
+            serde_json::to_string(&elevation_wire(&ElevationLaunchOutcome::DeclinedByUser))?;
+        assert_eq!(declined, r#"{"status":"declinedByUser"}"#, "{declined}");
+
+        let failed = serde_json::to_string(&elevation_wire(&ElevationLaunchOutcome::Failed {
+            reason: "Win32 error 5".to_owned(),
+        }))?;
+        assert!(failed.contains(r#""status":"failed""#), "{failed}");
+        assert!(failed.contains(r#""reason":"Win32 error 5""#), "{failed}");
+        Ok(())
+    }
+
+    /// The command layer adds exactly one behavior on success (delayed exit)
+    /// and nothing else; the pure mapping itself is total — every outcome
+    /// variant maps to a wire variant and the function cannot fail.
+    #[test]
+    fn elevation_wire_mapping_is_total_and_never_errors() {
+        for outcome in [
+            ElevationLaunchOutcome::Launched,
+            ElevationLaunchOutcome::DeclinedByUser,
+            ElevationLaunchOutcome::Failed {
+                reason: String::new(),
+            },
+        ] {
+            // Constructing the wire must be infallible for every input.
+            let _ = elevation_wire(&outcome);
+        }
+        assert_eq!(
+            elevation_wire(&ElevationLaunchOutcome::DeclinedByUser),
+            ElevationResultWire::DeclinedByUser
+        );
+    }
+
+    /// The marker argument handed to the elevated instance comes from the one
+    /// platform constant both launcher and startup check read.
+    #[test]
+    fn relaunch_marker_argument_is_stable() {
+        assert_eq!(RELAUNCH_ARG, "--elevated-relaunch");
     }
 }

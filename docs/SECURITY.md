@@ -19,14 +19,32 @@ to the pinned third-party sources named inline.
   detail via `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)`).
 * Where a metric is inaccessible because of permissions, the UI shows `—`,
   never zero, never a fabricated value.
-* **Per-row elevation affordance:** a per-row **“Requires elevation”**
-  affordance in the process table lands with plan P5-T5. Elevated relaunch
-  will use `ShellExecuteEx` with the `runas` verb, triggered **only by an
-  explicit user action**, preceded by a dialog explaining exactly what
-  elevation enables.
+* **Per-row elevation affordance (delivered in plan P5-T5):** process-table
+  rows whose metrics were access-denied render an inline
+  **“Requires elevation”** lock chip with a tooltip explaining why the row
+  is sparse and where the elevated-restart control lives.
+* **Elevated relaunch is user-initiated only** and uses
+  `ShellExecuteExW` with the `runas` verb on SefiRAM's *own* executable
+  (`src-tauri/src/platform/windows/elevation.rs`), reachable exclusively
+  through the `request_elevation` Tauri command behind the “Restart
+  elevated” button. Nothing in startup, sampling, optimization, or the tray
+  can call it; there is no timer and no auto-trigger path. Before the call,
+  a confirm dialog states exactly what elevation enables (full metrics for
+  processes owned by other users, including SYSTEM services detail) and
+  what does NOT change (SefiRAM still never kills processes, still never
+  purges the standby list, and every optimization still passes the same
+  fail-closed SafetyManager gate). Cancel is the dialog's default button.
+  Declining the Windows UAC prompt on the secure desktop is a structured,
+  calm outcome (`declinedByUser`) — never an error state. On an approved
+  relaunch the new instance starts with the `--elevated-relaunch` marker
+  argument, shows one plain `[Elevated]` title suffix as its indicator, and
+  the unelevated instance exits so exactly one instance remains. The UAC
+  prompt itself cannot be automated (secure desktop) and is verified
+  manually only.
 * No helper service, no driver, and no scheduled task exist or will be
   installed to obtain persistent privilege (also see the forbidden-operations
-  list below).
+  list below). The elevated session is the same binary with the same safety
+  gates — elevation widens metric access, never behavior.
 
 ## 2. The autostart exception (single permitted registry write)
 

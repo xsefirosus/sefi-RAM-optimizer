@@ -30,6 +30,66 @@ pub use self::windows::risk_signals;
 #[cfg(windows)]
 pub use self::windows::WindowsProvider;
 
+// ── Elevation seam (plan P5-T5, spec Section 25 model) ──────────────────────
+
+/// Whether the current process token is elevated (administrator), via
+/// `OpenProcessToken` + `GetTokenInformation(TokenElevation)` — the same
+/// documented pattern `system_info` has used since P1-T4, now also exposed
+/// as a standalone read for privilege-aware UI. Re-exported through this
+/// module so consumers above the seam never reference the submodule path.
+#[cfg(windows)]
+pub use self::windows::current_process_elevated;
+
+/// Relaunch THIS executable with the `runas` verb plus the relaunch marker
+/// argument (spec Section 25 rule 4). Reachable only from the explicit
+/// user-initiated command — nothing in startup, sampling, or optimization
+/// calls it. Plain shell execute: no helper service, no driver, no
+/// scheduled task (spec Section 25 rule 5).
+#[cfg(windows)]
+pub use self::windows::{relaunch_current_exe_elevated as request_elevated_relaunch, RELAUNCH_ARG};
+
+/// Structured outcome of a relaunch attempt. The user declining the UAC
+/// prompt is a NORMAL outcome with its own variant — never an error class,
+/// never an urgent failure.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ElevationLaunchOutcome {
+    /// Shell accepted the launch; the elevated instance is starting.
+    Launched,
+    /// The user said No at the UAC prompt on the secure desktop.
+    DeclinedByUser,
+    /// Anything else, with an honest reason string for the UI.
+    Failed { reason: String },
+}
+
+/// Non-Windows hosts have no elevation flow to offer; the honest answer is
+/// a structured failure, never a fake success and never a panic.
+#[cfg(not(windows))]
+pub fn request_elevated_relaunch() -> ElevationLaunchOutcome {
+    ElevationLaunchOutcome::Failed {
+        reason: "elevation relaunch is only implemented on Windows".to_owned(),
+    }
+}
+
+/// Non-Windows stub mirroring the Windows TokenElevation seam's honesty:
+/// unsupported is reported as an error, never fabricated as false.
+#[cfg(not(windows))]
+pub fn current_process_elevated() -> Result<bool, ProviderError> {
+    Err(ProviderError::Unsupported)
+}
+
+/// Marker argument passed to the relaunched elevated instance so startup can
+/// show one honest indicator. Defined once here so both the launcher and the
+/// startup arg-check reference the same constant regardless of host OS.
+#[cfg(not(windows))]
+pub const RELAUNCH_ARG: &str = "--elevated-relaunch";
+
+/// Honest one-glance indicator for an elevated relaunch (plan P5-T5): a
+/// plain title suffix. Deliberately minimal — elevation changes access to
+/// metrics, not behavior, so the UI change must be equally small.
+pub fn elevated_title(base: &str) -> String {
+    format!("{base} [Elevated]")
+}
+
 use self::error::ProviderError;
 use self::types::{MemorySnapshot, ProcessDetail, ProcessSnapshot, SystemInfo, TrimOutcome};
 
@@ -80,5 +140,13 @@ mod tests {
         // trait object itself.
         fn assert_send_sync<T: ?Sized + Send + Sync>() {}
         assert_send_sync::<dyn SystemProvider>();
+    }
+
+    /// P5-T5: the elevated-relaunch indicator is exactly one plain suffix —
+    /// pinned so it can never grow into an urgency-styled banner.
+    #[test]
+    fn elevated_title_is_a_plain_suffix() {
+        assert_eq!(super::elevated_title("sefiram"), "sefiram [Elevated]");
+        assert_eq!(super::elevated_title(""), " [Elevated]");
     }
 }

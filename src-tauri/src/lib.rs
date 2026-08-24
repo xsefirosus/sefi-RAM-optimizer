@@ -51,9 +51,29 @@ pub fn run() {
             commands::get_health_summary,
             commands::get_growth_verdicts,
             commands::get_settings,
-            commands::set_settings
+            commands::set_settings,
+            commands::request_elevation,
+            commands::get_elevation_status
         ])
         .setup(|app| {
+            // Elevation relaunch marker (plan P5-T5, spec Section 25): when
+            // this instance was started by the user-approved elevated
+            // relaunch, show ONE honest indicator (plain title suffix) and
+            // change nothing else — elevation grants metric ACCESS, never
+            // different behavior. The same SafetyManager gates apply.
+            if std::env::args().any(|arg| arg == platform::RELAUNCH_ARG) {
+                tracing::info!(
+                    "running elevated via user-initiated relaunch (--elevated-relaunch)"
+                );
+                if let Some(window) = app.get_webview_window("main") {
+                    let base = window.title().unwrap_or_else(|_| "sefiram".to_owned());
+                    let titled = window.set_title(platform::elevated_title(&base).as_str());
+                    if let Err(err) = titled {
+                        tracing::warn!(error = %err, "elevated title suffix not applied");
+                    }
+                }
+            }
+
             // Settings (plan P5-T3, spec Section 23): opened FIRST so the
             // tray flags and sampler cadence initialize from persisted
             // values. Startup-fails-loud on an unusable data dir like the
