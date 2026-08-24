@@ -43,7 +43,7 @@
 
 use std::sync::Arc;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::intelligence::pressure::{classify, inputs_from_snapshot};
@@ -61,7 +61,7 @@ use crate::platform::SystemProvider;
 // ── Wire DTOs (spec Section 17 aggregation) ──────────────────────────────────
 
 /// One before-or-after system reading on the result screen.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryReadingDto {
     /// Available physical bytes at the reading instant.
@@ -74,7 +74,7 @@ pub struct MemoryReadingDto {
 
 /// Working set of one optimized process at the four mandated points
 /// (mirrors [`crate::optimize::analyzer::WorkingSetTimeline`], wire-shaped).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TimelineDto {
     pub pre: u64,
@@ -84,7 +84,7 @@ pub struct TimelineDto {
 }
 
 /// One process that was actually trimmed and measured.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OptimizedProcessDto {
     pub pid: u32,
@@ -92,7 +92,7 @@ pub struct OptimizedProcessDto {
     /// Resolved executable path, `null` when the OS never supplied one.
     pub executable_path: Option<String>,
     /// `"SUSTAINED"` or `"REVERTED"` (spec Section 11 vocabulary verbatim).
-    pub outcome: &'static str,
+    pub outcome: String,
     /// Bytes still released at T+30 s. Always `0` for a reverted trim —
     /// a revert recovers nothing that stayed free.
     pub recovered_bytes: u64,
@@ -104,7 +104,7 @@ pub struct OptimizedProcessDto {
 /// expandable skip list). Covers gate denials AND attempts that could not be
 /// judged (refused/unmeasurable/vanished trims) — one list, fully
 /// transparent about what was done and what was not.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkippedProcessDto {
     pub pid: u32,
@@ -162,7 +162,7 @@ fn provider_error_label(err: &ProviderError) -> String {
 /// `honestOutcome` is `"success"` when total sustained recovery reached
 /// [`ANALYZER_MIN_SUSTAINED_RECOVERY_BYTES`], else `"minimal"` (spec
 /// Section 13: presented as success by the UI, no retry prompt).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OptimizationReportDto {
     /// System reading taken before any candidate was touched.
@@ -178,14 +178,16 @@ pub struct OptimizationReportDto {
     /// Sum of sustained recovery across all verdicts (reverts add zero).
     pub sustained_recovered_bytes: u64,
     /// `"success"` | `"minimal"` — see the honesty contract above.
-    pub honest_outcome: &'static str,
+    pub honest_outcome: String,
 }
 
 /// Outcome of a manual-run request: either the run was structurally refused
 /// because a cooldown binds, or it completed with a full report.
 ///
 /// Serde shape (internally tagged): `{"kind":"busy","reason":…,…}` /
-/// `{"kind":"report","report":{…}}`.
+/// `{"kind":"report","report":{…}}`. Serialize-only by intent: the CLI
+/// consumes reports through [`crate::cli::output::CliPayload`], which owns
+/// the Deserialize side for the forwarded envelope.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(
     tag = "kind",
@@ -263,11 +265,33 @@ impl ManualRunner {
 
     /// Run one manual optimization pass and return the transparent receipt.
     ///
+    /// The GUI command's entry point: the caller identity presented to the
+    /// shared gate is [`EntryPoint::Manual`]. See [`Self::run_as`].
+    ///
     /// # Errors
     /// [`ManualRunError`] only when the system-wide readings themselves fail;
     /// everything per-process degrades into the report's `skipped` list.
     pub fn run(
         &self,
+        pids: Option<Vec<u32>>,
+        ctx: &OptimizeContext,
+    ) -> Result<ManualRunOutcome, ManualRunError> {
+        self.run_as(EntryPoint::Manual, pids, ctx)
+    }
+
+    /// The same pass under an explicit caller identity (plan P5-T6, spec
+    /// Section 27): the CLI asks with [`EntryPoint::Cli`] so the ONE gate
+    /// (`evaluate_for_entry_point`) sees the true caller. Identity changes
+    /// nothing today — every arm delegates identically (pinned by
+    /// `optimize/entry.rs`) — but the parameter is structural: a future
+    /// per-entry refinement can never silently mislabel CLI trims as GUI
+    /// ones, and no second runner code path needs to exist.
+    ///
+    /// # Errors
+    /// Identical contract to [`Self::run`].
+    pub fn run_as(
+        &self,
+        entry: EntryPoint,
         pids: Option<Vec<u32>>,
         ctx: &OptimizeContext,
     ) -> Result<ManualRunOutcome, ManualRunError> {
@@ -280,7 +304,7 @@ impl ManualRunner {
                 retry_after_secs: not_ready.retry_after_secs,
             });
         }
-        let outcome = self.run_claimed(pids, ctx);
+        let outcome = self.run_claimed(entry, pids, ctx);
         self.global.end_run(ctx.now_millis);
         outcome
     }
@@ -288,6 +312,7 @@ impl ManualRunner {
     /// Body of a claimed run (global gate already passed).
     fn run_claimed(
         &self,
+        entry: EntryPoint,
         pids: Option<Vec<u32>>,
         ctx: &OptimizeContext,
     ) -> Result<ManualRunOutcome, ManualRunError> {
@@ -310,9 +335,10 @@ impl ManualRunner {
         }
 
         for candidate in candidates {
-            // THE single route to a trim decision (spec Section 10).
+            // THE single route to a trim decision (spec Section 10), under
+            // the caller identity this run was asked with.
             if let Verdict::Deny(reason) =
-                evaluate_for_entry_point(&self.safety, EntryPoint::Manual, &candidate, ctx)
+                evaluate_for_entry_point(&self.safety, entry, &candidate, ctx)
             {
                 skipped.push(SkippedProcessDto::denied(&candidate, reason));
                 continue;
@@ -343,11 +369,13 @@ impl ManualRunner {
         // below the thresholds constant the run is honestly labeled minimal.
         let sustained_recovered_bytes =
             optimized.iter().map(|row| row.recovered_bytes).sum::<u64>();
-        let honest_outcome = if sustained_recovered_bytes >= ANALYZER_MIN_SUSTAINED_RECOVERY_BYTES {
-            "success"
-        } else {
-            "minimal"
-        };
+        let honest_outcome =
+            if sustained_recovered_bytes >= ANALYZER_MIN_SUSTAINED_RECOVERY_BYTES {
+                "success"
+            } else {
+                "minimal"
+            }
+            .to_owned();
 
         Ok(ManualRunOutcome::Complete {
             report: OptimizationReportDto {
@@ -450,8 +478,8 @@ fn reading(snapshot: &MemorySnapshot) -> MemoryReadingDto {
 /// Flatten a successful analysis into its screen row.
 fn optimized_row(candidate: &ProcessSnapshot, report: AnalysisReport) -> OptimizedProcessDto {
     let (outcome, recovered_bytes) = match report.result {
-        TrimResult::Reverted => ("REVERTED", 0),
-        TrimResult::Sustained { recovered_bytes } => ("SUSTAINED", recovered_bytes),
+        TrimResult::Reverted => (String::from("REVERTED"), 0),
+        TrimResult::Sustained { recovered_bytes } => (String::from("SUSTAINED"), recovered_bytes),
     };
     OptimizedProcessDto {
         pid: report.pid,
@@ -1124,7 +1152,7 @@ mod tests {
                     pid: 9,
                     name: "app.exe".into(),
                     executable_path: None,
-                    outcome: "SUSTAINED",
+                    outcome: String::from("SUSTAINED"),
                     recovered_bytes: 5,
                     timeline: TimelineDto {
                         pre: 10,
@@ -1140,7 +1168,7 @@ mod tests {
                     detail: "Protected Windows component".into(),
                 }],
                 sustained_recovered_bytes: 5,
-                honest_outcome: "minimal",
+                honest_outcome: String::from("minimal"),
             },
         };
         let text = serde_json::to_string(&report)?;

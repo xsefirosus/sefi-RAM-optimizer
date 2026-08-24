@@ -1,4 +1,5 @@
 pub mod autostart;
+pub mod cli;
 pub mod clock;
 pub mod commands;
 pub mod intelligence;
@@ -37,12 +38,46 @@ fn greet(name: &str) -> String {
     format!("Hello, {}! You've been greeted from Rust!", name)
 }
 
+/// Argv forwarded to us by a second instance (plan P5-T6): stored so the
+/// handover is observable/debuggable; the single-instance callback focuses
+/// the window, which IS the user-visible response to a duplicate launch.
+#[derive(Default)]
+pub struct ForwardedLaunch(parking_lot::Mutex<Vec<String>>);
+
+impl ForwardedLaunch {
+    /// The argv of the most recent second instance (empty if none yet).
+    #[must_use]
+    pub fn last_args(&self) -> Vec<String> {
+        self.0.lock().clone()
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // CLI branch (plan P5-T6, spec Section 27): parsed BEFORE any Tauri app
+    // exists. A CLI invocation must never build the builder below - the
+    // single-instance plugin would kill this process before it could serve,
+    // and headless mode needs no window at all.
+    if let Some(code) = cli::run_from_env() {
+        std::process::exit(code);
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::Builder::new().build())
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            // Second GUI launch: bring the existing window forward (the
+            // honest single-instance UX) and record what was handed over.
+            tracing::info!(?args, "second instance handover");
+            if let Some(state) = app.try_state::<ForwardedLaunch>() {
+                *state.0.lock() = args.clone();
+            }
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .invoke_handler(tauri::generate_handler![
             greet,
             commands::history_range,
@@ -81,6 +116,9 @@ pub fn run() {
             // settings module contract (unknown version → defaults).
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
+            // Single-instance handover record (plan P5-T6) - managed before
+            // the run loop so the plugin callback can always find it.
+            app.manage(ForwardedLaunch::default());
             let settings_store = Arc::new(
                 persistence::SettingsStore::open(data_dir.join("settings.json"))
                     .map_err(|err| format!("failed to open settings store: {err}"))?,
@@ -142,8 +180,11 @@ pub fn run() {
             );
             let revert_history = Arc::new(
                 JsonFileRevertHistory::open(data_dir.join("revert-history.json"))
-                    .map_err(|err| format!("failed to open revert history: {err}"))?,
+                    .map_err(|err| format!("failed to open revert history: {err}",))?,
             );
+            // Managed so the CLI forwarding server can mirror the GUI's
+            // Ignore-mode list filtering on `--processes` (spec Section 19).
+            app.manage(Arc::clone(&exclusions));
             let cooldowns = Arc::new(
                 JsonFileCooldownTracker::open(
                     data_dir.join("cooldowns.json"),
@@ -257,6 +298,28 @@ pub fn run() {
             if let Err(err) = crate::tray::setup_tray(app.handle()) {
                 tracing::warn!(error = %err, "tray setup failed");
             }
+
+            // CLI forwarding server (plan P5-T6): the running instance serves
+            // `sefiram --status|...` requests over loopback using the SAME
+            // managed provider/runner the GUI commands use - one executor,
+            // one gate, no second monitoring loop anywhere. Best-effort: a
+            // bind failure degrades forwarding only; the GUI is unaffected.
+            {
+                let exec_ctx = cli::OpContext {
+                    provider: Arc::clone(app.state::<Arc<dyn SystemProvider>>().inner()),
+                    optimize: Some(Arc::clone(app.state::<Arc<ManualRunner>>().inner())),
+                    exclusions: app
+                        .try_state::<Arc<ExclusionStore>>()
+                        .map(|s| Arc::clone(s.inner())),
+                };
+                let executor: cli::Executor =
+                    Arc::new(move |request| cli::execute_request(request, &exec_ctx));
+                let port_path = data_dir.join(cli::PORT_FILE_NAME);
+                if let Err(err) = cli::spawn_server(executor, &port_path) {
+                    tracing::warn!(error = %err, "CLI forwarding server unavailable");
+                }
+            }
+
             Ok(())
         })
         .on_window_event(|window, event| {

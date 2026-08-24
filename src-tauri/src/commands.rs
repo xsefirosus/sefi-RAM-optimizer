@@ -14,7 +14,7 @@
 use std::sync::Arc;
 
 use parking_lot::Mutex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
 use crate::clock::{Clock, SystemClock};
@@ -179,7 +179,7 @@ pub fn optimize_smart_wire(
 // ── Health summary (plan P4-T4) ─────────────────────────────────────────────
 
 /// One factor for the dashboard health wire.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FactorWire {
     pub kind: String,
@@ -189,7 +189,8 @@ pub struct FactorWire {
 }
 
 /// Health score wire for the dashboard (camelCase, mirrors `ScoreResult`).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// Also reused verbatim by the CLI diagnostics payload (`--json` roundtrip).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthSummaryWire {
     pub score: u8,

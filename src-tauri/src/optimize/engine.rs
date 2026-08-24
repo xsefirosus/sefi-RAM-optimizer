@@ -394,11 +394,13 @@ impl SmartEngine {
 
         let sustained_recovered_bytes =
             optimized.iter().map(|row| row.recovered_bytes).sum::<u64>();
-        let honest_outcome = if sustained_recovered_bytes >= ANALYZER_MIN_SUSTAINED_RECOVERY_BYTES {
-            "success"
-        } else {
-            "minimal"
-        };
+        let honest_outcome =
+            if sustained_recovered_bytes >= ANALYZER_MIN_SUSTAINED_RECOVERY_BYTES {
+                "success"
+            } else {
+                "minimal"
+            }
+            .to_owned();
 
         Ok(SmartOutcome::Complete {
             report: OptimizationReportDto {
@@ -495,8 +497,8 @@ fn optimized_row(
     report: crate::optimize::analyzer::AnalysisReport,
 ) -> OptimizedProcessDto {
     let (outcome, recovered_bytes) = match report.result {
-        TrimResult::Reverted => ("REVERTED", 0),
-        TrimResult::Sustained { recovered_bytes } => ("SUSTAINED", recovered_bytes),
+        TrimResult::Reverted => (String::from("REVERTED"), 0),
+        TrimResult::Sustained { recovered_bytes } => (String::from("SUSTAINED"), recovered_bytes),
     };
     OptimizedProcessDto {
         pid: report.pid,
@@ -1195,7 +1197,7 @@ mod tests {
             optimized: vec![],
             skipped: vec![],
             sustained_recovered_bytes: 0,
-            honest_outcome: "minimal",
+            honest_outcome: String::from("minimal"),
         };
         let complete = serde_json::to_string(&SmartOutcome::Complete {
             report,
