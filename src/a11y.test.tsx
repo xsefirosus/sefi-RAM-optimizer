@@ -244,11 +244,12 @@ describe("P6-T5 accessibility", () => {
     const tablist = screen.getByRole("tablist", { name: "Main views" });
     expect(tablist).toBeTruthy();
     const tabs = within(tablist).getAllByRole("tab");
-    expect(tabs).toHaveLength(2);
-    // Exactly one tab is in tab sequence (0), the other -1 — no trap
+    expect(tabs).toHaveLength(3);
+    // Exactly one tab is in tab sequence (0), the others -1 — no trap
     const tabIndices = tabs.map((t) => t.getAttribute("tabindex"));
     expect(tabIndices).toContain("0");
-    expect(tabIndices).toContain("-1");
+    expect(tabIndices.filter((v) => v === "0")).toHaveLength(1);
+    expect(tabIndices.filter((v) => v === "-1")).toHaveLength(2);
     expect(tabIndices.every((v) => v === "0" || v === "-1")).toBe(true);
 
     // No element in the document uses positive tabindex (trap antipattern)
@@ -325,10 +326,11 @@ describe("P6-T5 accessibility", () => {
     for (const b of nonTabButtons) {
       expect(b.tabIndex).not.toBe(-1);
     }
-    // Tablist itself has exactly one 0 and one -1 (roving)
+    // Tablist itself has exactly one 0 and two -1 (roving, 3 tabs)
     const tabIndices = tablistButtons.map((b) => b.getAttribute("tabindex"));
     expect(tabIndices).toContain("0");
-    expect(tabIndices).toContain("-1");
+    expect(tabIndices.filter((v) => v === "0")).toHaveLength(1);
+    expect(tabIndices.filter((v) => v === "-1")).toHaveLength(2);
     // Skip link is the first focusable element (WCAG 2.4.1)
     const skip = container.querySelector('a[href="#main-content"]');
     expect(skip).toBeTruthy();

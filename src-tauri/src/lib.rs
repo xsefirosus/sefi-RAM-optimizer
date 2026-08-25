@@ -89,7 +89,10 @@ pub fn run() {
             commands::get_settings,
             commands::set_settings,
             commands::request_elevation,
-            commands::get_elevation_status
+            commands::get_elevation_status,
+            commands::get_simulation_mode,
+            commands::set_simulation_mode,
+            commands::get_simulation_scenarios
         ])
         .setup(|app| {
             // Elevation relaunch marker (plan P5-T5, spec Section 25): when
@@ -156,14 +159,29 @@ pub fn run() {
 
             // Single SystemProvider behind the trait seam — real on Windows,
             // mock fallback elsewhere (keeps `cargo test` green off-Windows).
-            #[cfg(windows)]
-            let provider: Arc<dyn SystemProvider> = Arc::new(platform::WindowsProvider::new());
-            #[cfg(not(windows))]
-            let provider: Arc<dyn SystemProvider> = {
-                let mock = platform::mock::MockProvider::normal()
-                    .expect("mock fixture load failed in setup");
-                Arc::new(mock)
+            // P6-T6: wrapped in SimulationProvider so the settings flag
+            // `simulation_mode` (feature-gated) can switch to synthetic data
+            // at call time without restarting the sampler.
+            let (real_provider, mock_provider): (Arc<dyn SystemProvider>, Arc<dyn SystemProvider>) = {
+                #[cfg(windows)]
+                let real: Arc<dyn SystemProvider> = Arc::new(platform::WindowsProvider::new());
+                #[cfg(not(windows))]
+                let real: Arc<dyn SystemProvider> = {
+                    let mock = platform::mock::MockProvider::normal()
+                        .expect("mock fixture load failed in setup");
+                    Arc::new(mock)
+                };
+                let mock: Arc<dyn SystemProvider> = Arc::new(
+                    platform::mock::MockProvider::normal()
+                        .expect("simulation mock fixture load failed"),
+                );
+                (real, mock)
             };
+            let provider: Arc<dyn SystemProvider> = Arc::new(platform::simulation::SimulationProvider::new(
+                real_provider,
+                mock_provider,
+                Arc::clone(&shared_settings),
+            ));
 
             // App data dir + the three JSON stores of the optimization layer.
             // Failures to open are startup failures on purpose: an unwritable

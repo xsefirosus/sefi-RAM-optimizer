@@ -291,10 +291,13 @@ impl PerfReport {
 /// Drive one full perf run: warm-up, baseline RSS, measured phase, flush,
 /// then retention + budget assertions. Returns honest numbers for printing.
 fn drive_perf_run() -> PerfReport {
-    assert!(
-        WARMUP_SAMPLES < TOTAL_SAMPLES,
-        "warm-up must precede baseline"
-    );
+    #[allow(clippy::assertions_on_constants)]
+    {
+        assert!(
+            WARMUP_SAMPLES < TOTAL_SAMPLES,
+            "warm-up must precede baseline"
+        );
+    }
     let mut harness = Harness::new();
 
     // Warm-up phase: one-time allocations before baseline.

@@ -160,10 +160,33 @@ impl MockProvider {
         }
     }
 
+    /// All fixture stems that ship with SefiRAM (spec Section 26).
+    ///
+    /// The full set required by P6-T6: machine-size variants 8/16/32/64 GB
+    /// plus the scenario fixtures Normal, High pressure, Critical,
+    /// Large background apps, Abnormal growth, Paging pressure,
+    /// Trim reverts / sustains, Access-denied, Disappearing mid-enumeration.
+    /// Declarative JSON, never hardcoded Rust — adding a fixture needs no
+    /// code change beyond this table.
+    pub const ALL_SCENARIOS: &[&str] = &[
+        "normal_16gb",
+        "pressure_high_16gb",
+        "critical_8gb",
+        "trim_reverts",
+        "trim_sustains",
+        "8gb",
+        "32gb",
+        "64gb",
+        "large_background_apps",
+        "abnormal_growth",
+        "paging_pressure",
+        "access_denied",
+        "disappearing",
+    ];
+
     /// Load one of the canned scenarios by name.
     ///
-    /// Accepted names are `normal_16gb`, `pressure_high_16gb`, `critical_8gb`,
-    /// and the P3-T3 pair `trim_reverts` / `trim_sustains` — exactly the
+    /// Accepted names are every stem in [`Self::ALL_SCENARIOS`] — exactly the
     /// fixture file stems. Uses `include_str!` so the JSON is embedded at
     /// compile time and the build fails if a fixture disappears.
     pub fn from_scenario(name: &str) -> Result<Self, String> {
@@ -178,6 +201,14 @@ impl MockProvider {
             "critical_8gb" => include_str!("fixtures/critical_8gb.json"),
             "trim_reverts" => include_str!("fixtures/trim_reverts.json"),
             "trim_sustains" => include_str!("fixtures/trim_sustains.json"),
+            "8gb" => include_str!("fixtures/8gb.json"),
+            "32gb" => include_str!("fixtures/32gb.json"),
+            "64gb" => include_str!("fixtures/64gb.json"),
+            "large_background_apps" => include_str!("fixtures/large_background_apps.json"),
+            "abnormal_growth" => include_str!("fixtures/abnormal_growth.json"),
+            "paging_pressure" => include_str!("fixtures/paging_pressure.json"),
+            "access_denied" => include_str!("fixtures/access_denied.json"),
+            "disappearing" => include_str!("fixtures/disappearing.json"),
             _ => return Err(format!("unknown mock scenario: {name}")),
         };
         Self::from_json_with_clock(json, clock)
@@ -208,6 +239,14 @@ impl MockProvider {
             "critical_8gb" => Ok(include_str!("fixtures/critical_8gb.json")),
             "trim_reverts" => Ok(include_str!("fixtures/trim_reverts.json")),
             "trim_sustains" => Ok(include_str!("fixtures/trim_sustains.json")),
+            "8gb" => Ok(include_str!("fixtures/8gb.json")),
+            "32gb" => Ok(include_str!("fixtures/32gb.json")),
+            "64gb" => Ok(include_str!("fixtures/64gb.json")),
+            "large_background_apps" => Ok(include_str!("fixtures/large_background_apps.json")),
+            "abnormal_growth" => Ok(include_str!("fixtures/abnormal_growth.json")),
+            "paging_pressure" => Ok(include_str!("fixtures/paging_pressure.json")),
+            "access_denied" => Ok(include_str!("fixtures/access_denied.json")),
+            "disappearing" => Ok(include_str!("fixtures/disappearing.json")),
             _ => Err(format!("unknown scenario: {name}")),
         }
     }
@@ -840,5 +879,184 @@ mod tests {
         let sleeper = StepSleeper::new(clock.clone());
         sleeper.sleep(10_000);
         assert_eq!(clock.now_millis(), T0_INSTANT + 10_000);
+    }
+
+    // ── P6-T6 simulation fixtures (spec Section 26) ─────────────────────────
+
+    /// Every scenario in ALL_SCENARIOS must parse as RawFixture, carry a
+    /// consistent total RAM (systemInfo == memorySnapshot.total) and yield a
+    /// working generic provider smoke-test pass.
+    #[test]
+    fn all_fixtures_are_valid_json_and_build() {
+        for name in MockProvider::ALL_SCENARIOS {
+            let json = match MockProvider::fixture_json(name) {
+                Ok(j) => j,
+                Err(err) => panic!("fixture_json {name}: {err}"),
+            };
+            // JSON validity + serde round-trip
+            let raw: RawFixture = match serde_json::from_str(json) {
+                Ok(v) => v,
+                Err(err) => panic!("json parse {name}: {err}"),
+            };
+            assert_eq!(
+                raw.system_info.total_ram_bytes, raw.memory_snapshot.total_physical_bytes,
+                "{name} total RAM mismatch between systemInfo and memorySnapshot"
+            );
+            assert!(
+                raw.memory_snapshot.available_physical_bytes
+                    <= raw.memory_snapshot.total_physical_bytes,
+                "{name} avail must not exceed total"
+            );
+            assert!(
+                !raw.processes.is_empty(),
+                "{name} must have at least one process"
+            );
+            // Provider actually builds and passes the generic seam smoke
+            let provider = match MockProvider::from_scenario(name) {
+                Ok(p) => p,
+                Err(err) => panic!("provider build {name}: {err}"),
+            };
+            // Generic smoke: system_info + memory + enumerate sanity
+            let _ = generic_provider_smoke(&provider);
+        }
+    }
+
+    /// Machine-size variants must carry the exact byte totals for 8 / 32 / 64 GiB
+    /// (spec Section 26) and keep the honest commit math.
+    #[test]
+    fn machine_size_fixtures_carry_correct_total_ram() {
+        let cases: &[(&str, u64)] = &[
+            ("8gb", 8 * 1024 * 1024 * 1024),
+            ("32gb", 32 * 1024 * 1024 * 1024),
+            ("64gb", 64 * 1024 * 1024 * 1024),
+        ];
+        for (name, expected_total) in cases {
+            let provider = match MockProvider::from_scenario(name) {
+                Ok(p) => p,
+                Err(err) => panic!("load {name}: {err}"),
+            };
+            let info = match provider.system_info() {
+                Ok(v) => v,
+                Err(err) => panic!("system_info {name}: {err:?}"),
+            };
+            let mem = match provider.memory_snapshot() {
+                Ok(v) => v,
+                Err(err) => panic!("memory_snapshot {name}: {err:?}"),
+            };
+            assert_eq!(
+                info.total_ram_bytes, *expected_total,
+                "{name} total_ram_bytes"
+            );
+            assert_eq!(
+                mem.total_physical_bytes, *expected_total,
+                "{name} total_physical_bytes"
+            );
+            // Honest commit math preserved
+            assert!(mem.commit_limit_bytes >= mem.total_physical_bytes);
+            assert!(
+                mem.commit_percentage.is_some(),
+                "{name} commitPercentage must be Some"
+            );
+        }
+    }
+
+    /// Simulation-scenario pressure + process signatures are declarative and
+    /// match the intent of spec Section 26.
+    #[test]
+    #[allow(clippy::expect_used, clippy::unwrap_used)]
+    fn simulation_scenarios_have_expected_pressure_signatures() {
+        // Large background apps: many large idle processes, high working-set pressure
+        {
+            let provider = MockProvider::from_scenario("large_background_apps").expect("load");
+            let procs = provider.enumerate_processes().expect("enumerate");
+            let large: Vec<_> = procs
+                .iter()
+                .filter(|p| p.working_set_bytes.unwrap_or(0) > 1_000_000_000)
+                .collect();
+            assert!(
+                large.len() >= 2,
+                "large_background_apps must have at least two processes >1GB, got {}",
+                large.len()
+            );
+            let idle_large = large
+                .iter()
+                .filter(|p| p.cpu_percent.unwrap_or(99.0) < 1.0)
+                .count();
+            assert!(idle_large >= 2, "those large apps must be idle (CPU <1%)");
+        }
+        // Paging pressure: hard faults must be present and high
+        {
+            let provider = MockProvider::from_scenario("paging_pressure").expect("load");
+            let mem = provider.memory_snapshot().expect("mem");
+            let hard = mem
+                .hard_page_faults_per_sec
+                .expect("paging_pressure must have hardPageFaultsPerSec");
+            assert!(
+                hard >= 500.0,
+                "paging_pressure hard faults must be ≥500/sec, got {hard}"
+            );
+            let page = mem
+                .page_faults_per_sec
+                .expect("paging_pressure must have pageFaultsPerSec");
+            assert!(page >= 800.0, "pageFaultsPerSec must be ≥800, got {page}");
+        }
+        // Abnormal growth: leaky process with huge private bytes
+        {
+            let provider = MockProvider::from_scenario("abnormal_growth").expect("load");
+            let procs = provider.enumerate_processes().expect("enumerate");
+            let leaky = procs
+                .iter()
+                .find(|p| p.name == "leaky.exe")
+                .expect("abnormal_growth must contain leaky.exe");
+            let private = leaky.private_bytes.expect("leaky private bytes");
+            assert!(
+                private >= 1_500_000_000,
+                "leaky private bytes must be ≥1.5GB, got {private}"
+            );
+        }
+        // Access-denied: many denied rows
+        {
+            let provider = MockProvider::from_scenario("access_denied").expect("load");
+            let procs = provider.enumerate_processes().expect("enumerate");
+            let denied = procs.iter().filter(|p| p.access_denied).count();
+            assert!(
+                denied >= 5,
+                "access_denied must have ≥5 denied rows, got {denied}"
+            );
+        }
+        // Disappearing: transient worker present but unknown pid still ProcessGone
+        {
+            let provider = MockProvider::from_scenario("disappearing").expect("load");
+            let procs = provider.enumerate_processes().expect("enumerate");
+            assert!(
+                procs.iter().any(|p| p.name == "transient_worker.exe"),
+                "disappearing must contain transient_worker.exe"
+            );
+            match provider.process_detail(999_999) {
+                Err(ProviderError::ProcessGone) => {}
+                other => panic!("disappearing unknown pid must be ProcessGone, got {other:?}"),
+            }
+        }
+    }
+
+    /// ALL_SCENARIOS length and uniqueness (gate: 13 fixtures ship — 3 legacy
+    /// sizes, 2 trim, 3 size variants, 5 scenario fixtures).
+    #[test]
+    fn all_scenarios_table_is_complete_and_unique() {
+        let scenarios = MockProvider::ALL_SCENARIOS;
+        assert_eq!(
+            scenarios.len(),
+            13,
+            "ALL_SCENARIOS must list exactly 13 fixtures"
+        );
+        let mut seen = std::collections::HashSet::new();
+        for name in scenarios {
+            assert!(seen.insert(*name), "duplicate scenario name {name}");
+            // Every listed scenario must be loadable via fixture_json
+            assert!(
+                MockProvider::fixture_json(name).is_ok(),
+                "scenario {name} must have fixture_json"
+            );
+        }
     }
 }

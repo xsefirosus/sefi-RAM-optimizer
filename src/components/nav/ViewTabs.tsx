@@ -13,17 +13,19 @@
 
 import { useRef } from "react";
 
-export type ViewKey = "dashboard" | "diagnostics";
+export type ViewKey = "dashboard" | "diagnostics" | "settings";
 
 const TABS: readonly { key: ViewKey; label: string }[] = [
   { key: "dashboard", label: "Dashboard" },
   { key: "diagnostics", label: "Diagnostics" },
+  { key: "settings", label: "Settings" },
 ] as const;
 
 /** DOM ids of the panels App renders for each view. */
 export const PANEL_IDS: Record<ViewKey, string> = {
   dashboard: "panel-dashboard",
   diagnostics: "panel-diagnostics",
+  settings: "panel-settings",
 } as const;
 
 type Props = {

@@ -11,6 +11,10 @@ export default defineConfig(async () => ({
   test: {
     environment: "jsdom",
     globals: true,
+    pool: "forks",
+    forks: {
+      singleFork: true,
+    },
   },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`

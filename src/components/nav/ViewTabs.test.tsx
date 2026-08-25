@@ -26,17 +26,20 @@ function Harness() {
 }
 
 describe("tablist semantics", () => {
-  it("renders two tabs with Dashboard selected by default and roving tabindex", () => {
+  it("renders three tabs with Dashboard selected by default and roving tabindex", () => {
     render(<Harness />);
     const list = screen.getByRole("tablist");
     expect(list).toBeDefined();
 
     const dash = screen.getByRole("tab", { name: "Dashboard" });
     const diag = screen.getByRole("tab", { name: "Diagnostics" });
+    const settings = screen.getByRole("tab", { name: "Settings" });
     expect(dash.getAttribute("aria-selected")).toBe("true");
     expect(dash.getAttribute("tabindex")).toBe("0");
     expect(diag.getAttribute("aria-selected")).toBe("false");
     expect(diag.getAttribute("tabindex")).toBe("-1");
+    expect(settings.getAttribute("aria-selected")).toBe("false");
+    expect(settings.getAttribute("tabindex")).toBe("-1");
   });
 
   it("tabs declare their panel ids via aria-controls", () => {
@@ -47,6 +50,9 @@ describe("tablist semantics", () => {
     expect(
       screen.getByRole("tab", { name: "Diagnostics" }).getAttribute("aria-controls"),
     ).toBe("panel-diagnostics");
+    expect(screen.getByRole("tab", { name: "Settings" }).getAttribute("aria-controls")).toBe(
+      "panel-settings",
+    );
   });
 });
 
@@ -69,22 +75,22 @@ describe("activation", () => {
     expect(document.activeElement).toBe(diag);
   });
 
-  it("ArrowLeft wraps backwards to Diagnostics from Dashboard", () => {
+  it("ArrowLeft wraps backwards to Settings from Dashboard", () => {
     render(<Harness />);
     const dash = screen.getByRole("tab", { name: "Dashboard" }) as HTMLButtonElement;
     dash.focus();
     fireEvent.keyDown(dash, { key: "ArrowLeft" });
-    expect(screen.getByRole("tab", { name: "Diagnostics" }).getAttribute("aria-selected")).toBe(
+    expect(screen.getByRole("tab", { name: "Settings" }).getAttribute("aria-selected")).toBe(
       "true",
     );
   });
 
-  it("End jumps to the last tab", () => {
+  it("End jumps to the last tab (Settings)", () => {
     render(<Harness />);
     const dash = screen.getByRole("tab", { name: "Dashboard" }) as HTMLButtonElement;
     dash.focus();
     fireEvent.keyDown(dash, { key: "End" });
-    expect(screen.getByRole("tab", { name: "Diagnostics" }).getAttribute("aria-selected")).toBe(
+    expect(screen.getByRole("tab", { name: "Settings" }).getAttribute("aria-selected")).toBe(
       "true",
     );
   });
@@ -92,9 +98,9 @@ describe("activation", () => {
   it("Home returns to the first tab from anywhere", () => {
     render(<Harness />);
     const dash = screen.getByRole("tab", { name: "Dashboard" }) as HTMLButtonElement;
-    fireEvent.keyDown(dash, { key: "End" }); // now on Diagnostics
-    const diag = screen.getByRole("tab", { name: "Diagnostics" }) as HTMLButtonElement;
-    fireEvent.keyDown(diag, { key: "Home" });
+    fireEvent.keyDown(dash, { key: "End" }); // now on Settings (last)
+    const settings = screen.getByRole("tab", { name: "Settings" }) as HTMLButtonElement;
+    fireEvent.keyDown(settings, { key: "Home" });
     expect(dash.getAttribute("aria-selected")).toBe("true");
   });
 });

@@ -569,6 +569,89 @@ pub fn get_elevation_status() -> Result<bool, String> {
         .map_err(|err| format!("elevation status unavailable: {err}"))
 }
 
+// ── Simulation mode (plan P6-T6, spec Section 26) ──────────────────────────
+
+/// Pure seam for `set_simulation_mode`: whether the feature flag permits
+/// synthetic data. Isolated so the gate is testable without a Tauri runtime.
+#[must_use]
+pub fn simulation_feature_enabled() -> bool {
+    cfg!(feature = "simulation")
+}
+
+/// Pure core of `get_simulation_mode` so the seam is unit-testable without a
+/// Tauri runtime.
+#[must_use]
+pub fn get_simulation_mode_wire(settings: &Settings) -> bool {
+    if simulation_feature_enabled() {
+        settings.simulation_mode
+    } else {
+        false
+    }
+}
+
+/// Pure core of `set_simulation_mode`: returns the clamped next settings or an
+/// error string when the feature is absent. No I/O, no Tauri.
+pub fn set_simulation_mode_wire(current: &Settings, enabled: bool) -> Result<Settings, String> {
+    if !simulation_feature_enabled() {
+        return Err(
+            "simulation mode not available in this build (feature flag disabled)".to_string(),
+        );
+    }
+    let mut next = current.clone();
+    next.simulation_mode = enabled;
+    Ok(next.clamped())
+}
+
+/// `get_simulation_mode()` — whether synthetic data is currently active.
+///
+/// When the `simulation` feature is absent this always returns `false` —
+/// synthetic data is never reachable in release builds (spec Section 26).
+#[tauri::command]
+pub fn get_simulation_mode(shared: State<'_, SharedSettings>) -> bool {
+    get_simulation_mode_wire(&shared.read())
+}
+
+/// `set_simulation_mode(enabled)` — toggle synthetic data (spec Section 26).
+///
+/// Persists the flag through [`SettingsStore`] and swaps the in-memory
+/// authority so the [`crate::platform::simulation::SimulationProvider`] wrapper
+/// (which reads the same [`SharedSettings`] on every call) switches its
+/// delegate immediately — no restart required. When the `simulation` feature is
+/// absent the command fails with an honest error string and never mutates
+/// anything.
+///
+/// # Errors
+/// `Err(String)` when the feature is disabled or persistence fails.
+#[tauri::command]
+pub fn set_simulation_mode(
+    enabled: bool,
+    shared: State<'_, SharedSettings>,
+    store: State<'_, Arc<SettingsStore>>,
+) -> Result<bool, String> {
+    let current = shared.read().clone();
+    let next = set_simulation_mode_wire(&current, enabled)?;
+    store
+        .persist(&next)
+        .map_err(|err| format!("failed to persist simulation mode: {err}"))?;
+    *shared.write() = next.clone();
+    Ok(next.simulation_mode)
+}
+
+/// `get_simulation_scenarios()` — list of declarative fixture stems available
+/// for simulation (spec Section 26). Empty when the feature is absent so
+/// release builds expose no synthetic catalogue.
+#[tauri::command]
+pub fn get_simulation_scenarios() -> Vec<String> {
+    if simulation_feature_enabled() {
+        crate::platform::mock::MockProvider::ALL_SCENARIOS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect()
+    } else {
+        Vec::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1162,5 +1245,75 @@ mod tests {
             "{json}"
         );
         Ok(())
+    }
+
+    // ── simulation mode seam (P6-T6) ───────────────────────────────────────
+
+    #[test]
+    fn simulation_feature_gate_is_consistent_with_cfg() {
+        assert_eq!(simulation_feature_enabled(), cfg!(feature = "simulation"));
+    }
+
+    #[test]
+    fn get_simulation_mode_wire_respects_feature_gate() {
+        let settings = Settings {
+            simulation_mode: true,
+            ..Default::default()
+        };
+        if cfg!(feature = "simulation") {
+            assert!(
+                get_simulation_mode_wire(&settings),
+                "with feature, flag true must be visible"
+            );
+        } else {
+            assert!(
+                !get_simulation_mode_wire(&settings),
+                "without feature, even flag true must read as false (release gate)"
+            );
+        }
+        let settings = Settings {
+            simulation_mode: false,
+            ..Default::default()
+        };
+        assert!(
+            !get_simulation_mode_wire(&settings),
+            "flag false always false"
+        );
+    }
+
+    #[test]
+    fn set_simulation_mode_wire_succeeds_only_with_feature() {
+        let current = Settings::default();
+        let result = set_simulation_mode_wire(&current, true);
+        if cfg!(feature = "simulation") {
+            let next = result.expect("with feature, set must succeed");
+            assert!(next.simulation_mode);
+        } else {
+            assert!(
+                result.is_err(),
+                "without feature, set must be rejected with honest error"
+            );
+            let err = result.unwrap_err();
+            assert!(err.contains("feature flag"), "{err}");
+        }
+    }
+
+    #[test]
+    fn get_simulation_scenarios_gate_matches_feature() {
+        let list = get_simulation_scenarios();
+        if cfg!(feature = "simulation") {
+            assert_eq!(
+                list.len(),
+                crate::platform::mock::MockProvider::ALL_SCENARIOS.len(),
+                "with feature, scenario list must be complete"
+            );
+            assert!(list.contains(&"paging_pressure".to_string()));
+            assert!(list.contains(&"8gb".to_string()));
+        } else {
+            assert!(
+                list.is_empty(),
+                "without feature, scenario catalogue must be empty (compiled out)"
+            );
+        }
     }
 }

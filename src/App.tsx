@@ -1,18 +1,40 @@
 import "./App.css";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { PressureLiveRegion } from "./components/a11y/PressureLiveRegion";
 import { Dashboard } from "./components/dashboard/Dashboard";
 import { DiagnosticsPage } from "./components/diagnostics/DiagnosticsPage";
 import { PANEL_IDS, ViewTabs, type ViewKey } from "./components/nav/ViewTabs";
+import { SimulationBanner } from "./components/SimulationBanner";
+import { SimulationToggle } from "./components/settings/SimulationToggle";
+import { getSimulationMode } from "./lib/simulation";
 
 function App() {
   // View state only (P6-T1): pure navigation, no polling, no subscriptions.
   // Each view subscribes through its own existing event-stream hooks and is
   // unmounted while inactive so hidden views cost nothing (spec §24 budget).
   const [view, setView] = useState<ViewKey>("dashboard");
+  const [simulationEnabled, setSimulationEnabled] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    getSimulationMode()
+      .then((flag) => {
+        if (!cancelled) setSimulationEnabled(flag);
+      })
+      .catch(() => {
+        if (!cancelled) setSimulationEnabled(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return (
     <div className="min-h-screen bg-[#0f0f10] text-zinc-100 selection:bg-sky-500/30">
+      {/* P6-T6 simulation banner: persistent, visually unmistakable, feature-gated.
+          When the `simulation` Cargo feature is absent the backend never reports
+          true, so this never renders in release builds — synthetic data unreachable. */}
+      <SimulationBanner enabled={simulationEnabled} />
       {/* Skip link — first focusable element for keyboard users (WCAG 2.4.1) */}
       <a
         href="#main-content"
@@ -61,7 +83,7 @@ function App() {
           >
             <Dashboard />
           </div>
-        ) : (
+        ) : view === "diagnostics" ? (
           <div
             id={PANEL_IDS.diagnostics}
             role="tabpanel"
@@ -69,6 +91,30 @@ function App() {
             tabIndex={0}
           >
             <DiagnosticsPage />
+          </div>
+        ) : (
+          <div
+            id={PANEL_IDS.settings}
+            role="tabpanel"
+            aria-labelledby="tab-settings"
+            tabIndex={0}
+            className="space-y-6"
+          >
+            <div>
+              <h2 className="text-lg font-semibold tracking-tight">Settings</h2>
+              <p className="mt-1 text-xs text-zinc-400">
+                General, monitoring, smart optimization, notifications, and advanced options.
+              </p>
+            </div>
+            <section aria-labelledby="advanced-heading" className="space-y-3">
+              <h3 id="advanced-heading" className="text-sm font-semibold text-zinc-200">
+                Advanced
+              </h3>
+              <SimulationToggle
+                controlledEnabled={simulationEnabled}
+                onEnabledChange={setSimulationEnabled}
+              />
+            </section>
           </div>
         )}
         <p className="mt-6 text-center text-xs text-zinc-400">

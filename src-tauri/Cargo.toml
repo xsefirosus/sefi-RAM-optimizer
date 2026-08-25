@@ -28,11 +28,18 @@ tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
 clap = { version = "4.6.6", features = ["derive"] }
 rusqlite = { version = "0.40.2", features = ["bundled"] }
-windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Memory", "Win32_System_Performance", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62.2", default-features = false, features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Memory", "Win32_System_Performance", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 tauri-plugin-store = "2.4.4"
 tauri-plugin-autostart = "2.5.1"
 tauri-plugin-notification = "2.3.3"
 tauri-plugin-single-instance = "2.4.3"
+
+[features]
+# P6-T6: simulation mode (spec Section 26). MockProvider remains available for
+# tests via cfg(test) regardless of this flag, but the user-facing simulation
+# toggle and all synthetic data flows are compiled out when the feature is
+# absent — release builds never expose MockProvider via the UI or settings.
+simulation = []
 
 [dev-dependencies]
 # P5-T4 real-host registry roundtrip: the same engine tauri-plugin-autostart
