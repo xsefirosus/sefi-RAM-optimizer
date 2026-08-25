@@ -43,7 +43,6 @@ export function RangeSelector({ value, onChange, disabled = false }: Props) {
               className="peer sr-only"
             />
             <span
-              aria-hidden
               className={
                 "block rounded-md px-2.5 py-1 text-xs font-medium tabular-nums transition-colors " +
                 "text-zinc-400 hover:text-zinc-200 " +

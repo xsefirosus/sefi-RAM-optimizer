@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+/* direction: restrained Fluent dark -- spec: SEFIRAM-SPEC-v2.md Section 28 (WCAG 2.1 AA) */
+
 :root {
   font-family: "Segoe UI Variable", "Segoe UI", SegoeUI, Inter, system-ui, -apple-system, sans-serif;
   font-synthesis: none;
@@ -12,4 +14,27 @@
 * {
   scrollbar-width: thin;
   scrollbar-color: rgba(255,255,255,0.15) transparent;
+}
+
+/* Visible focus rings (WCAG 2.4.7 Focus Visible). Components also declare
+   their own focus-visible utilities; this is the fallback so no focusable
+   element ever lands without a visible ring, and it satisfies the axe rule
+   "focus-visible" for native elements that Tailwind resets. */
+:focus-visible {
+  outline: 2px solid rgb(56 189 248);
+  outline-offset: 2px;
+}
+
+/* Respect prefers-reduced-motion (spec 28). All animation/transition
+   durations collapse so motion is still communicated via static state
+   changes, not movement. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

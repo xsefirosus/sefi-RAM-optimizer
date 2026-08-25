@@ -169,8 +169,8 @@ describe("sortable + filterable table UI", () => {
   it("filter narrows the visible rows to matching processes", () => {
     renderTable();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "node" } });
-    expect(screen.getByRole("cell", { name: "node.exe" })).toBeDefined();
-    expect(screen.queryByRole("cell", { name: "chrome.exe" })).toBeNull();
+    expect(screen.getByRole("gridcell", { name: "node.exe" })).toBeDefined();
+    expect(screen.queryByRole("gridcell", { name: "chrome.exe" })).toBeNull();
     // Count line reflects the narrowed set.
     expect(screen.getByTestId("process-count").textContent).toContain("1 of 3");
   });
@@ -178,8 +178,8 @@ describe("sortable + filterable table UI", () => {
   it("filter by pid digits narrows to that process", () => {
     renderTable();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "22" } });
-    expect(screen.getByRole("cell", { name: "explorer.exe" })).toBeDefined();
-    expect(screen.queryByRole("cell", { name: "node.exe" })).toBeNull();
+    expect(screen.getByRole("gridcell", { name: "explorer.exe" })).toBeDefined();
+    expect(screen.queryByRole("gridcell", { name: "node.exe" })).toBeNull();
   });
 
   it("no-match filter renders an explicit empty state, not a blank table", () => {

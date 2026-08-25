@@ -35,7 +35,7 @@ function ReadingRow({ label, before, after }: {
     <div className="flex items-baseline justify-between gap-4 border-b border-white/5 py-2 last:border-b-0">
       <dt className="text-sm text-zinc-400">{label}</dt>
       <dd className="text-sm font-medium tabular-nums">
-        {before} <span aria-hidden className="text-zinc-500">→</span>{" "}
+        {before} <span aria-hidden className="text-zinc-400">→</span>{" "}
         <span className="text-zinc-100">{after}</span>
       </dd>
     </div>
@@ -157,7 +157,7 @@ export function OptimizeResult({
               >
                 <p className="text-sm">
                   <span className="font-medium">{skip.name || `PID ${skip.pid}`}</span>{" "}
-                  <span className="text-zinc-500">· PID {skip.pid}</span>
+                  <span className="text-zinc-400">· PID {skip.pid}</span>
                 </p>
                 <p className="text-xs text-zinc-400">
                   <span className="font-mono uppercase text-zinc-300">{skip.reason}</span>{" "}
@@ -180,7 +180,7 @@ export function OptimizeResult({
             >
               <span className="truncate text-sm">
                 {row.name || `PID ${row.pid}`}
-                <span className="ml-2 text-zinc-500">· PID {row.pid}</span>
+                <span className="ml-2 text-zinc-400">· PID {row.pid}</span>
               </span>
               {row.outcome === "SUSTAINED" ? (
                 <span className="shrink-0 rounded-full border border-sky-500/20 bg-sky-500/10 px-2.5 py-0.5 text-xs font-medium text-sky-300">

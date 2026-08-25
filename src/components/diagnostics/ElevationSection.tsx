@@ -51,6 +51,17 @@ export function ElevationSection() {
     if (phase.state === "confirming") cancelRef.current?.focus();
   }, [phase.state]);
 
+  // Escape closes the confirm dialog (no focus trap hang — Tab cycles
+  // normally via browser; Escape is the explicit exit per WAI-ARIA dialog).
+  useEffect(() => {
+    if (phase.state !== "confirming" && phase.state !== "submitting") return;
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setPhase({ state: "idle" });
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [phase.state]);
+
   function confirmRestart() {
     setPhase({ state: "submitting" });
     requestElevation()
@@ -76,7 +87,7 @@ export function ElevationSection() {
     >
       <div className="flex items-center justify-between border-b border-white/10 px-5 py-3">
         <h2 className="text-sm font-semibold tracking-tight text-zinc-100">Privileges</h2>
-        <span className="text-xs text-zinc-500">Diagnostics &amp; settings</span>
+        <span className="text-xs text-zinc-400">Diagnostics &amp; settings</span>
       </div>
 
       <div className="space-y-3 px-5 py-4">

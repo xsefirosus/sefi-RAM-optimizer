@@ -1,5 +1,6 @@
 import "./App.css";
 import { useState } from "react";
+import { PressureLiveRegion } from "./components/a11y/PressureLiveRegion";
 import { Dashboard } from "./components/dashboard/Dashboard";
 import { DiagnosticsPage } from "./components/diagnostics/DiagnosticsPage";
 import { PANEL_IDS, ViewTabs, type ViewKey } from "./components/nav/ViewTabs";
@@ -12,6 +13,13 @@ function App() {
 
   return (
     <div className="min-h-screen bg-[#0f0f10] text-zinc-100 selection:bg-sky-500/30">
+      {/* Skip link — first focusable element for keyboard users (WCAG 2.4.1) */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-sky-500 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:outline-none focus:ring-2 focus:ring-white"
+      >
+        Skip to main content
+      </a>
       {/* mica backdrop */}
       <div
         aria-hidden
@@ -40,7 +48,10 @@ function App() {
         </div>
       </header>
 
-      <main className="relative mx-auto max-w-6xl px-6 py-6">
+      {/* Global live region for memory pressure changes — always mounted so
+           announcements happen from either tab (spec 28 aria-live polite) */}
+      <PressureLiveRegion />
+      <main id="main-content" className="relative mx-auto max-w-6xl px-6 py-6" tabIndex={-1}>
         {view === "dashboard" ? (
           <div
             id={PANEL_IDS.dashboard}
@@ -60,7 +71,7 @@ function App() {
             <DiagnosticsPage />
           </div>
         )}
-        <p className="mt-6 text-center text-xs text-zinc-500">
+        <p className="mt-6 text-center text-xs text-zinc-400">
           Values update via Tauri event stream — no polling. Unavailable metrics show —.
         </p>
       </main>

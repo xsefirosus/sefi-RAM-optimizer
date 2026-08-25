@@ -121,11 +121,18 @@ export function DiagnosticsProcessTable({ processes }: Props) {
     }
   }
 
+  // Live sort announcement string for SR (aria-live polite per spec 28)
+  const sortAnnouncement = `Sorted by ${COLUMNS.find((c) => c.key === sortKey)?.label ?? sortKey} ${dir === "ascending" ? "ascending" : "descending"}`;
+
   return (
     <section
       className="overflow-hidden rounded-xl border border-white/10 bg-white/[0.04] backdrop-blur-xl shadow-[0_8px_32px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.05)]"
       aria-labelledby="diagnostics-processes-heading"
     >
+      {/* Sort live region (spec 28: sortable headers announce sort) */}
+      <div className="sr-only" aria-live="polite" aria-atomic="true" data-testid="sort-announcement">
+        {sortAnnouncement}
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-5 py-3">
         <h2
           id="diagnostics-processes-heading"
@@ -136,7 +143,7 @@ export function DiagnosticsProcessTable({ processes }: Props) {
         <div className="flex items-center gap-3">
           <span
             data-testid="process-count"
-            className="text-xs tabular-nums text-zinc-500"
+            className="text-xs tabular-nums text-zinc-400"
             aria-live="polite"
           >
             {shown} of {total} processes
@@ -147,15 +154,21 @@ export function DiagnosticsProcessTable({ processes }: Props) {
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Filter by name or PID"
             aria-label="Filter processes by name or PID"
-            className="w-52 rounded-lg border border-white/10 bg-white/[0.06] px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-300"
+            className="w-52 rounded-lg border border-white/10 bg-white/[0.06] px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-300"
           />
         </div>
       </div>
 
       <div className="overflow-x-auto">
-        <table className="w-full text-left text-sm">
+        <table
+          role="grid"
+          aria-rowcount={rows.length + 1}
+          aria-colcount={COLUMNS.length}
+          aria-label="Processes sortable table"
+          className="w-full text-left text-sm"
+        >
           <thead className="bg-white/[0.04] text-xs uppercase tracking-widest text-zinc-400">
-            <tr>
+            <tr role="row">
               {COLUMNS.map(({ key, label }) => {
                 const active = key === sortKey;
                 return (
@@ -186,39 +199,52 @@ export function DiagnosticsProcessTable({ processes }: Props) {
           </thead>
           <tbody className="divide-y divide-white/5">
             {!processes ? (
-              <tr>
-                <td colSpan={COLUMNS.length} className="px-4 py-10 text-center text-sm text-zinc-500">
+              <tr role="row">
+                <td
+                  role="gridcell"
+                  colSpan={COLUMNS.length}
+                  className="px-4 py-10 text-center text-sm text-zinc-400"
+                >
                   Waiting for process data…
                 </td>
               </tr>
             ) : shown === 0 ? (
-              <tr>
+              <tr role="row">
                 <td
+                  role="gridcell"
                   data-testid="process-filter-empty"
                   colSpan={COLUMNS.length}
-                  className="px-4 py-10 text-center text-sm text-zinc-500"
+                  className="px-4 py-10 text-center text-sm text-zinc-400"
                 >
                   No processes match “{query.trim()}”.
                 </td>
               </tr>
             ) : (
-              rows.map((p) => (
-                <tr key={`${p.pid}-${p.name}`} className="transition-colors hover:bg-white/[0.04]">
+              rows.map((p, idx) => (
+                <tr
+                  key={`${p.pid}-${p.name}`}
+                  role="row"
+                  aria-rowindex={idx + 2}
+                  className="transition-colors hover:bg-white/[0.04]"
+                >
                   <td
+                    role="gridcell"
                     className="max-w-[260px] truncate px-4 py-2.5 font-medium text-zinc-100"
                     title={p.name || undefined}
                   >
                     {p.name}
                     {p.accessDenied ? <RequiresElevationChip /> : null}
                   </td>
-                  <td className="px-4 py-2.5 tabular-nums text-zinc-300">{p.pid}</td>
-                  <td className="px-4 py-2.5 tabular-nums text-zinc-300">
+                  <td role="gridcell" className="px-4 py-2.5 tabular-nums text-zinc-300">
+                    {p.pid}
+                  </td>
+                  <td role="gridcell" className="px-4 py-2.5 tabular-nums text-zinc-300">
                     {formatBytes(p.workingSetBytes)}
                   </td>
-                  <td className="px-4 py-2.5 tabular-nums text-zinc-300">
+                  <td role="gridcell" className="px-4 py-2.5 tabular-nums text-zinc-300">
                     {formatBytes(p.privateBytes)}
                   </td>
-                  <td className="px-4 py-2.5 tabular-nums text-zinc-300">
+                  <td role="gridcell" className="px-4 py-2.5 tabular-nums text-zinc-300">
                     {formatCpu(p.cpuPercent)}
                   </td>
                 </tr>

@@ -30,7 +30,7 @@ function Tile({
           <span className="text-[22px] font-semibold tracking-tight text-zinc-50 tabular-nums">{gb}</span>
           <span className="text-[13px] font-medium text-zinc-400 tabular-nums">{percent}</span>
         </div>
-        {sublabel ? <div className="mt-1 text-xs text-zinc-500">{sublabel}</div> : null}
+        {sublabel ? <div className="mt-1 text-xs text-zinc-400">{sublabel}</div> : null}
       </div>
     </div>
   );

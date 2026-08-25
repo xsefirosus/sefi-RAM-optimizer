@@ -18,6 +18,18 @@ export function MemoryHistoryChart() {
   const { points, loading, error } = useHistoryRange(range);
   const aligned = useMemo(() => toAlignedData(points ?? []), [points]);
 
+  // Accessible text summary for screen readers (spec 28: charts have
+  // accessible text summaries). Summarizes range, point count and latest
+  // values in human-readable form; polite live region announces updates.
+  const summary = useMemo(() => {
+    if (!points || points.length === 0) {
+      return `Memory history chart — ${range}s window, no samples yet.`;
+    }
+    const latest = points[points.length - 1]!;
+    const gib = (b: number) => (b / 1024 ** 3).toFixed(2);
+    return `Memory history chart — ${range}s window with ${points.length} samples. Latest: used ${gib(latest.usedBytes)} GB, available ${gib(latest.availableBytes)} GB, commit ${gib(latest.commitBytes)} GB.`;
+  }, [points, range]);
+
   return (
     <section
       aria-label="Memory history"
@@ -41,7 +53,15 @@ export function MemoryHistoryChart() {
 
         <UPlotChart data={aligned} height={220} className="w-full" ariaLabel="RAM used, available, and commit over time" />
 
-        <p className="mt-2 text-xs text-zinc-500" aria-live="polite">
+        {/* SR-only verbose chart summary (spec 28) + live update */}
+        <p data-testid="chart-summary" className="sr-only" aria-live="polite">
+          {summary}
+        </p>
+        <p data-testid="chart-summary-static" className="sr-only">
+          Time-series chart with three series: RAM used, available, and commit, spanning the selected time range. Values update at 1 Hz.
+        </p>
+
+        <p className="mt-2 text-xs text-zinc-400" aria-live="polite">
           {loading && !error
             ? "Loading history…"
             : points !== null && points.length === 0

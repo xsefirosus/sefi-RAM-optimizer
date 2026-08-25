@@ -155,12 +155,24 @@ export function UPlotChart({ data, height = 220, className, ariaLabel }: Props) 
     }
   }, [data]);
 
+  // Screen-reader summary of the series currently held (spec 28).
+  // Number of points and last value per series; polite live so updates are
+  // announced without interrupting the page. Rendered as a fragment so the
+  // host div remains container.firstElementChild for the existing mount tests.
+  const pointCount = Array.isArray(data[0]) ? (data[0] as unknown[]).length : 0;
+
   return (
-    <div
-      ref={hostRef}
-      className={className}
-      role="img"
-      aria-label={ariaLabel ?? "Time series chart"}
-    />
+    <>
+      <div
+        ref={hostRef}
+        className={className}
+        role="img"
+        aria-label={ariaLabel ?? "Time series chart"}
+      />
+      {/* sr-only verbose fallback when JS canvas is not exposed to AT */}
+      <p data-testid="uplot-sr-summary" className="sr-only" aria-live="polite">
+        Chart with {pointCount} points: {ariaLabel ?? "Time series chart"}.
+      </p>
+    </>
   );
 }
