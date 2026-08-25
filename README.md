@@ -16,9 +16,14 @@ It measures pressure, paging, and working sets, then trims only when the data su
 2. Run the installer.
 3. Launch SefiRAM from Start.
 
-Unsigned development builds show a SmartScreen prompt.
-This is expected until a signing certificate is configured.
-See `docs/SECURITY.md` for the signing note.
+Unsigned development builds are **unsigned** and show a Windows SmartScreen prompt
+(`Windows protected your PC` — click `More info` → `Run anyway`).
+This is expected until a signing certificate is configured via the
+`WINDOWS_CERTIFICATE` (base64 PFX) and `WINDOWS_CERTIFICATE_PASSWORD` env vars
+(the CI workflow at `.github/workflows/build.yml` imports them and exports
+`TAURI_CERTIFICATE_THUMBPRINT` for `tauri build`; locally when absent the
+installer is produced unsigned).
+See `docs/SECURITY.md` Section 3 for the full signing note.
 
 ### Run from source (developers)
 
@@ -42,11 +47,23 @@ The Rust sampler owns polling and emits `memory://snapshot` and `process://snaps
 ### Build an installer locally
 
 ```bash
-npm run tauri build
+npm run tauri build        # release bundle (NSIS .exe + MSI via WiX)
+npm run tauri build -- --debug   # faster debug bundle for local verification
 ```
 
-Artifacts appear under `src-tauri/target/release/bundle/`.
-CI produces the same bundle on `windows-latest` (` .github/workflows/build.yml`).
+Artifacts appear under `src-tauri/target/release/bundle/` (`nsis/` holds the
+`.exe` installer, `msi/` the `.msi` via WiX; `targets: all` plus explicit
+`bundle.windows.nsis` in `src-tauri/tauri.conf.json` ensures NSIS is enabled
+and icons from `src-tauri/icons/` are bundled; `src-tauri/build.rs` is the
+standard `tauri_build::build()` — no custom plugin bundling needed as plugins
+are wired at runtime in `src-tauri/src/lib.rs`).
+CI produces the same bundle on `windows-latest` (`.github/workflows/build.yml`).
+
+**Signing:** identical to CI — when `WINDOWS_CERTIFICATE` and
+`WINDOWS_CERTIFICATE_PASSWORD` are present the workflow decodes the PFX to
+`RUNNER_TEMP/sefiram-signing.pfx`, imports to `Cert:\CurrentUser\My`, and
+exports `TAURI_CERTIFICATE_THUMBPRINT` for `tauri build`; when absent the
+bundle is unsigned (SmartScreen note above).
 
 ### Use the CLI (single instance)
 
