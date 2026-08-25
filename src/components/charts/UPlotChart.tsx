@@ -14,8 +14,24 @@
  *   place; the observer and the plot are destroyed only on unmount.
  * - Redundant updates are skipped: if the parent passes the same array
  *   reference the plot already holds, `setData` is not called again.
+ *
+ * Layout contract (user-reported defect fix):
+ *
+ * - uPlot's stylesheet (`uplot/dist/uPlot.min.css`) is imported below and is
+ *   REQUIRED: uPlot sizes `.u-wrap` via inline px but gives the canvas no
+ *   inline size — without its CSS the canvas renders at device-pixel
+ *   attribute size (DPR-scaled) and overflows onto following content, while
+ *   the legend `<table>` loses its inline-chip layout and stacks.
+ * - The legend `<table class="u-legend">` is relocated out of the plot root
+ *   into a slot rendered ABOVE the plot host via the documented
+ *   `legend.mount` callback (uPlot.d.ts: "callback for moving the legend
+ *   elsewhere"), so legend and plot can never overlap.
+ * - The host div carries an explicit pixel height equal to the plot height;
+ *   uPlot draws its bottom axis gutter inside that box, so caption content
+ *   after the chart always starts below the reserved area.
  */
 
+import "uplot/dist/uPlot.min.css";
 import { useEffect, useRef } from "react";
 import uPlot from "uplot";
 
@@ -52,8 +68,46 @@ function gbAxisValues(_self: uPlot, splits: number[]): (string | null)[] {
   return splits.map((v) => `${Number(v.toFixed(1))} GB`);
 }
 
+/**
+ * Round a rough step size UP to the nearest value on the classic 1-2-5
+ * ladder (…0.1, 0.2, 0.5, 1, 2, 5, 10…) so axis ticks land on round numbers.
+ */
+function niceStep(roughStep: number): number {
+  const magnitude = 10 ** Math.floor(Math.log10(roughStep));
+  const normalized = roughStep / magnitude;
+  const step = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10;
+  return step * magnitude;
+}
+
+/**
+ * Y-scale decision for the memory chart (single honest scale, no dual axis):
+ *
+ * Zero-baseline linear range whose top is `dataMax` rounded UP to the next
+ * nice tick (~4 divisions). Commit legitimately exceeds physical RAM on
+ * Windows (commit limit = RAM + pagefile), so it dominates any shared scale —
+ * that squash is truthful and kept; what this fixes is the default padded
+ * min/max range, which floated the baseline and produced off-tick labels.
+ * No numbers are fabricated: 0 baseline + round GB ceiling only.
+ */
+export function memoryYRange(
+  _self: unknown,
+  _dataMin: number | null | undefined,
+  dataMax: number | null | undefined,
+): [number, number] {
+  const max =
+    typeof dataMax === "number" && Number.isFinite(dataMax) && dataMax > 0 ? dataMax : 0;
+  if (max === 0) return [0, 1]; // degenerate/empty data → minimal valid range
+  // 12-significant-digit snap kills float dust from e.g. 3 * 0.02.
+  const top = Number((Math.ceil(max / niceStep(max / 4)) * niceStep(max / 4)).toPrecision(12));
+  return [0, top];
+}
+
 /** Default chart options: dark Fluent palette, GB units, explicit gaps. */
-export function buildChartOptions(width: number, height: number): ChartOptions {
+export function buildChartOptions(
+  width: number,
+  height: number,
+  legendMountTarget?: HTMLElement | null,
+): ChartOptions {
   const commonAxis = {
     stroke: AXIS_TEXT,
     grid: { stroke: GRID_LINE, width: 1 },
@@ -95,7 +149,22 @@ export function buildChartOptions(width: number, height: number): ChartOptions {
       { ...commonAxis, values: timeAxisValues },
       { ...commonAxis, values: gbAxisValues },
     ],
-    legend: { show: true },
+    scales: {
+      y: { range: memoryYRange },
+    },
+    legend: {
+      show: true,
+      // Move the legend <table> out of the plot root into the wrapper's slot
+      // above the chart (called exactly once by uPlot at construction). If no
+      // target was provided, keep uPlot's default placement below the plot.
+      ...(legendMountTarget
+        ? {
+            mount: (_self: uPlot, el: HTMLElement) => {
+              legendMountTarget.appendChild(el);
+            },
+          }
+        : {}),
+    },
   };
 }
 
@@ -111,6 +180,9 @@ type Props = {
 
 export function UPlotChart({ data, height = 220, className, ariaLabel }: Props) {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  // Legend relocation target: rendered above the plot box; uPlot's
+  // legend.mount moves its <table class="u-legend"> here exactly once.
+  const legendSlotRef = useRef<HTMLDivElement | null>(null);
   const plotRef = useRef<uPlot | null>(null);
   // Latest props readable inside the mount effect without re-running it.
   const latestRef = useRef({ data });
@@ -125,7 +197,11 @@ export function UPlotChart({ data, height = 220, className, ariaLabel }: Props) 
     if (!host) return;
 
     const initialWidth = Math.max(Math.floor(host.clientWidth || 0), MIN_WIDTH);
-    const plot = new uPlot(buildChartOptions(initialWidth, height), latestRef.current.data, host);
+    const plot = new uPlot(
+      buildChartOptions(initialWidth, height, legendSlotRef.current),
+      latestRef.current.data,
+      host,
+    );
     plotRef.current = plot;
 
     let observer: ResizeObserver | undefined;
@@ -158,14 +234,19 @@ export function UPlotChart({ data, height = 220, className, ariaLabel }: Props) 
   // Screen-reader summary of the series currently held (spec 28).
   // Number of points and last value per series; polite live so updates are
   // announced without interrupting the page. Rendered as a fragment so the
-  // host div remains container.firstElementChild for the existing mount tests.
+  // host div remains reachable via its stable test id for the mount tests.
   const pointCount = Array.isArray(data[0]) ? (data[0] as unknown[]).length : 0;
 
   return (
     <>
+      {/* Legend row: lives BEFORE the plot box in DOM order so legend and
+          plot are structurally incapable of overlapping. */}
+      <div ref={legendSlotRef} data-testid="uplot-legend-slot" />
       <div
         ref={hostRef}
+        data-testid="uplot-chart-host"
         className={className}
+        style={{ height }}
         role="img"
         aria-label={ariaLabel ?? "Time series chart"}
       />

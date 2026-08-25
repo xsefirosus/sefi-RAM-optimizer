@@ -17,7 +17,7 @@ import { render } from "@testing-library/react";
 import UplotDefault from "uplot";
 import type { AlignedData } from "uplot";
 
-import { UPlotChart } from "./UPlotChart";
+import { buildChartOptions, memoryYRange, UPlotChart } from "./UPlotChart";
 
 interface FakeInstance {
   opts: unknown;
@@ -114,7 +114,9 @@ describe("UPlotChart", () => {
   it("keeps container child count stable across many updates (no re-mount)", () => {
     const Ctor = fakeCtor();
     const view = render(<UPlotChart data={aligned(10)} />);
-    const host = view.container.firstElementChild as HTMLElement;
+    const host = view.container.querySelector(
+      '[data-testid="uplot-chart-host"]',
+    ) as HTMLElement;
     const before = host.childElementCount;
 
     for (let i = 0; i < 20; i++) {
@@ -129,7 +131,9 @@ describe("UPlotChart", () => {
   it("destroys the plot exactly once on unmount", () => {
     const Ctor = fakeCtor();
     const view = render(<UPlotChart data={aligned(5)} />);
-    const host = view.container.firstElementChild as HTMLElement;
+    const host = view.container.querySelector(
+      '[data-testid="uplot-chart-host"]',
+    ) as HTMLElement;
     const inst = Ctor.instances[0]!;
 
     view.unmount();
@@ -192,5 +196,85 @@ describe("UPlotChart", () => {
     expect(Ctor.instances).toHaveLength(1);
     expect(inst.destroyCount).toBe(0);
     expect(inst.setDataCount).toBe(300);
+  });
+
+  it("renders a legend slot BEFORE the plot host and relocates the uPlot legend there via opts.legend.mount", () => {
+    const Ctor = fakeCtor();
+    const view = render(<UPlotChart data={aligned(5)} />);
+
+    const slot = view.container.querySelector(
+      '[data-testid="uplot-legend-slot"]',
+    ) as HTMLElement;
+    const host = view.container.querySelector(
+      '[data-testid="uplot-chart-host"]',
+    ) as HTMLElement;
+    expect(slot).toBeTruthy();
+    expect(host).toBeTruthy();
+    // Structural non-overlap guarantee: the legend row lives above the plot
+    // box in document order, so it can never paint over plot internals.
+    expect(
+      slot.compareDocumentPosition(host) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    // uPlot calls legend.mount(self, legendTable) exactly once at construction;
+    // our implementation must move that node into the slot, out of the plot root.
+    const inst = Ctor.instances[0]! as unknown as {
+      opts: {
+        legend: {
+          show: boolean;
+          mount: (self: unknown, el: HTMLElement) => void;
+        };
+      };
+    };
+    expect(inst.opts.legend.show).toBe(true);
+    expect(typeof inst.opts.legend.mount).toBe("function");
+
+    const table = document.createElement("table");
+    table.className = "u-legend";
+    inst.opts.legend.mount(null, table);
+    expect(slot.contains(table)).toBe(true);
+    expect(host.contains(table)).toBe(false);
+  });
+
+  it("reserves the full chart box: host carries an explicit pixel height and options pass height through", () => {
+    const Ctor = fakeCtor();
+    const view = render(<UPlotChart data={aligned(5)} height={180} />);
+    const host = view.container.querySelector(
+      '[data-testid="uplot-chart-host"]',
+    ) as HTMLElement;
+
+    // Explicit box height keeps everything below the chart (caption) in normal
+    // flow AFTER the reserved area; uPlot draws its bottom axis gutter inside.
+    expect(host.style.height).toBe("180px");
+
+    const inst = Ctor.instances[0]! as unknown as { opts: { height: number } };
+    expect(inst.opts.height).toBe(180);
+  });
+});
+
+describe("memoryYRange (commit-aware nice-step scale)", () => {
+  it.each([
+    [30, 30], // commit on 16 GB machine w/ pagefile → step 10 GB
+    [11.3, 15], // used-only scenario → step 5 GB
+    [5.4, 6], // step 2 GB
+    [1.2, 1.5], // rough step 0.3 → next nice 0.5
+    [0.05, 0.06],
+  ])("ceil(%s GB) lands on a nice tick at %s with zero baseline", (max, top) => {
+    const [min, rangeTop] = memoryYRange(null, 0, max);
+    expect(min).toBe(0); // honest zero-based memory scale
+    expect(rangeTop).toBe(top);
+    // tightness: one step down would clip the data
+    expect(rangeTop).toBeGreaterThanOrEqual(max);
+  });
+
+  it("degrades empty/non-finite data to a minimal valid range instead of NaN", () => {
+    expect(memoryYRange(null, Number.NaN, Number.NaN)).toEqual([0, 1]);
+    expect(memoryYRange(null, null as unknown as number, null as unknown as number)).toEqual([0, 1]);
+  });
+
+  it("is wired into buildChartOptions as the y-scale range function", () => {
+    expect(typeof memoryYRange).toBe("function");
+    const opts = buildChartOptions(600, 220);
+    expect(opts.scales?.y?.range).toBe(memoryYRange);
   });
 });
