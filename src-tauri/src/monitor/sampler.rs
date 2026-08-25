@@ -27,7 +27,7 @@ use std::time::{Duration, Instant, SystemTime};
 use parking_lot::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::intelligence::pressure::{self, classify, PressureRing};
+use crate::intelligence::pressure::{self, classify, PressureLevel, PressureRing};
 use crate::monitor::growth_tracker::GrowthTracker;
 use crate::monitor::history::HistorySample;
 use crate::monitor::history::HistoryStore;
@@ -299,7 +299,11 @@ fn epoch_ms_now() -> u64 {
 /// Pressure classification comes from the ONE shared mapping
 /// ([`pressure::inputs_from_snapshot`], P3-T6) so this feed and the
 /// optimization result screen can never disagree about a level.
-fn history_sample_from_snapshot(snapshot: &MemorySnapshot, ts_ms: u64) -> HistorySample {
+///
+/// Public since P6-T3: the leak-test harness
+/// (`tests/leak_test.rs`) feeds this exact production mapping — not a
+/// re-implementation — so its RSS verdicts cover the code that ships.
+pub fn history_sample_from_snapshot(snapshot: &MemorySnapshot, ts_ms: u64) -> HistorySample {
     let inputs = pressure::inputs_from_snapshot(snapshot);
     HistorySample {
         ts_ms,
@@ -311,6 +315,26 @@ fn history_sample_from_snapshot(snapshot: &MemorySnapshot, ts_ms: u64) -> Histor
         // Per-process attribution joins the memory and process tiers later
         // (top-5 rule); empty means "no attribution recorded", never a guess.
         top_processes: Vec::new(),
+    }
+}
+
+/// Push one classified pressure reading into the Smart Optimize ring
+/// (plan P4-T3) and enforce its retention: entries older than a 60-second
+/// horizon drop first, then any surplus beyond 120 entries. Extracted
+/// verbatim from the sampler loop in P6-T3 so the leak-test harness drives
+/// this SAME push path instead of a copy that could drift.
+pub fn push_pressure_sample(ring: &PressureRing, ts_ms: u64, level: PressureLevel) {
+    let mut guard = ring.lock();
+    guard.push_back((ts_ms, level));
+    let cutoff = ts_ms.saturating_sub(60_000);
+    while guard
+        .front()
+        .is_some_and(|(front_ts, _)| *front_ts < cutoff)
+    {
+        guard.pop_front();
+    }
+    while guard.len() > 120 {
+        guard.pop_front();
     }
 }
 
@@ -437,21 +461,12 @@ fn sampler_loop_with_hidden<F>(
                     }
                     // Feed the Smart Optimize pressure ring (plan P4-T3) — same
                     // snapshot, same timestamp, keeps engine trigger honest.
+                    // `level` is also the notification kind selector and the
+                    // HIGH+-entry tracker input below.
                     let inputs = pressure::inputs_from_snapshot(&snapshot);
                     let level = classify(&inputs);
                     if let Some(ring) = &pressure {
-                        let mut guard = ring.lock();
-                        guard.push_back((ts_ms, level));
-                        let cutoff = ts_ms.saturating_sub(60_000);
-                        while guard
-                            .front()
-                            .is_some_and(|(front_ts, _)| *front_ts < cutoff)
-                        {
-                            guard.pop_front();
-                        }
-                        while guard.len() > 120 {
-                            guard.pop_front();
-                        }
+                        push_pressure_sample(ring, ts_ms, level);
                     }
                     // Update latest snapshot for health summary (plan P4-T4).
                     if let Some(latest_store) = &latest {
@@ -707,6 +722,29 @@ mod tests {
         assert!(snapshot.total_physical_bytes > 0);
         let procs = provider.enumerate_processes().expect("mock procs");
         assert!(!procs.is_empty());
+    }
+
+    // ── P6-T3: pressure-ring push extraction keeps its retention rules ───
+
+    #[test]
+    fn pressure_ring_push_enforces_horizon_and_cap() {
+        use std::collections::VecDeque;
+        let ring: PressureRing = Arc::new(Mutex::new(VecDeque::new()));
+        let base = 1_700_000_000_000u64;
+        // 200 ticks one second apart: the 60 s horizon leaves exactly the
+        // last 61 entries (cutoff is exclusive below `ts - 60s`); the hard
+        // cap of 120 never becomes the binding constraint here.
+        for i in 0..200u64 {
+            push_pressure_sample(&ring, base + i * 1000, PressureLevel::Normal);
+            assert!(ring.lock().len() <= 120, "cap holds on every push");
+        }
+        let guard = ring.lock();
+        assert_eq!(guard.len(), 61, "horizon window is 61 entries wide");
+        assert_eq!(
+            guard.front().copied().map(|(ts, _)| ts),
+            Some(base + 139_000),
+            "oldest retained entry is newest − 60 s"
+        );
     }
 
     // ── P5-T3: settings-driven per-tick intervals ───────────────────────────
