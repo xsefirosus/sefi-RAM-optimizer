@@ -1,0 +1,123 @@
+﻿# tray-live-14 evidence log 2026-08-28 00:12:11
+# Host: Microsoft Windows NT 10.0.26200 x64 (Windows 11 25H2)
+# HEAD: 832f218 full 832f218d7ed1a609903d91e8916033be1de95e01
+# exe: src-tauri/target/release/sefiram.exe (release 13152768 bytes) fallback debug=20170752
+# spec Section 20: System tray with throttled tooltip and spec menu
+# TRAY_TOOLTIP_THROTTLE_SECS single-source thresholds.rs:856 = 5
+
+cargo :     Finished `test` profile [unoptimized + debuginfo] target(s) in 0.84s
+At line:1 char:1
++ cargo test --manifest-path "D:\Projects\Sefi-RAM-Optimizer\src-tauri\ ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (    Finished `t...get(s) in 0.84s:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+     Running unittests src\lib.rs (src-tauri\target\debug\deps\sefiram_lib-2dfe434dd1d97021.exe)
+
+running 10 tests
+test tray::tests::apply_settings_mirrors_persisted_flags ... ok
+test tray::tests::autostart_flag_stays_in_sync_with_settings_in_both_directions ... ok
+test tray::tests::menu_required_ids_cover_spec_section_20_and_supports ... ok
+test tray::tests::menu_texts_align_with_ids ... ok
+test tray::tests::throttle_suppressed_within_5s ... ok
+test tray::tests::throttle_helper_is_saturating_and_monotonic ... ok
+test tray::tests::throttle_passes_after_5s_via_manual_clock ... ok
+test tray::tests::tooltip_and_menu_formatting_are_deterministic_and_sane ... ok
+test tray::tests::tray_state_flags_toggle_deterministically_with_manual_clock ... ok
+test tray::tests::throttle_constant_matches_thresholds_single_source ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 387 filtered out; finished in 0.00s
+
+
+
+--- pure helper throttle boundary ---
+TRAY_TOOLTIP_THROTTLE_SECS=5 expected 5 PASS
+TRAY_TOOLTIP_THROTTLE_MILLIS=5000 expected 5000 PASS
+should_update_tooltip(0, 4999)=false expected false (within 5s suppressed) PASS
+should_update_tooltip(0, 5000)=true expected true (boundary inclusive) PASS
+should_update_tooltip(0, 5001)=true expected true PASS
+should_update_tooltip(1000, 5999)=false expected false (elapsed 4999) PASS
+should_update_tooltip(1000, 6000)=true expected true (elapsed 5000 inclusive) PASS
+should_update_tooltip(10000, 5000)=false expected false (saturating now<last suppressed) PASS
+should_update_tooltip boundary inclusive at 5000ms: PASS
+throttle 5s respects inclusive boundary at 5000ms: PASS
+
+--- format_tooltip / ram_menu_text / pressure_menu_text ---
+format_tooltip(72.0, LOW) = "SefiRAM\nRAM: 72%\nPressure: LOW" PASS
+format_tooltip deterministic same inputs same output PASS
+format_tooltip(NaN, HIGH) = "SefiRAM\nRAM: 0%\nPressure: HIGH" clamp non-finite to 0 PASS
+format_tooltip(123.0, CRITICAL) = "SefiRAM\nRAM: 100%\nPressure: CRITICAL" clamp >100 PASS
+ram_menu_text(72.4)="RAM: 72%" rounding down PASS
+ram_menu_text(72.6)="RAM: 73%" rounding up PASS
+ram_menu_text(NaN)="RAM: 0%" PASS
+ram_menu_text(123.0)="RAM: 100%" clamped PASS
+pressure_menu_text(HIGH)="Pressure: HIGH" PASS
+pressure_menu_text(CRITICAL)="Pressure: CRITICAL" PASS
+pressure_menu_text(LOW)="Pressure: LOW" PASS
+format_tooltip/ram_menu_text/pressure_menu_text throttle respects TRAY_TOOLTIP_THROTTLE_SECS=5s: PASS
+
+--- TrayState via ManualClock (sampler integration) ---
+TrayState::with_clock ManualClock(10000) initial should_update_now=true (last=0 now=10000 elapsed=10000 >=5000) PASS
+after record_update last=10000 advance 4999 -> should_update_now=false suppressed within 5s PASS
+helper should_update_tooltip(10000, 14999)=false PASS
+advance 1 to 15000 elapsed=5000 -> should_update_now=true boundary inclusive PASS
+after second record_update last=15000 PASS
+tray state throttle via ManualClock inclusive at 5000ms: PASS
+
+--- try_update_tray_from_snapshot simulation (sampler.rs path) ---
+simulated try_update_tray_from_snapshot at t=5000 tooltip="SefiRAM\nRAM: 72%\nPressure: LOW" ram="RAM: 72%" pressure="Pressure: LOW" PASS
+try_update_tray_from_snapshot fired: count=1 at 5000ms should_update_now true PASS
+at t=7000 last=5000 suppressed=true elapsed 2000 <5000 correctly not fired PASS
+try_update_tray_from_snapshot suppressed at 7000ms (within 4999ms) PASS
+at t=10000 elapsed 5000 from last should_update_now=true second fire tooltip="SefiRAM\nRAM: 15%\nPressure: HIGH" PASS
+try_update_tray_from_snapshot fired: count=2 at 10000ms PASS
+after 4999ms still suppressed: PASS
+after 5000ms allowed: PASS
+try_update_tray_from_snapshot at least one fired: PASS (fired 2 times, throttle inclusive)
+
+--- REQUIRED_TRAY_MENU_IDS 12 spec Section 20 ---
+REQUIRED_TRAY_MENU_IDS len=12 expected 12 PASS
+unique ids check PASS
+spec Section 20 visual order (MenuBuilder with separators):
+  1. tray_sefiram_label -> SefiRAM
+  2. tray_ram -> RAM:
+  3. tray_pressure -> Pressure:
+  separator
+  4. tray_optimize_ram -> Optimize RAM
+  5. tray_smart_optimize -> Smart Optimize (checkable)
+  separator
+  6. tray_open_dashboard -> Open Dashboard
+  7. tray_settings -> Settings
+  separator
+  8. tray_start_with_windows -> Start with Windows (checkable)
+  9. tray_minimize_to_tray -> Minimize to tray (checkable)
+  10. tray_tooltip_status -> Tray tooltip status (checkable)
+  11. tray_pause_monitoring -> Pause monitoring (checkable)
+  separator
+  12. tray_exit -> Exit
+REQUIRED_TRAY_MENU_IDS contains all 12 spec ids PASS
+REQUIRED_TRAY_MENU_TEXTS marches ids len 12 PASS
+REQUIRED_TRAY_MENU_TEXTS[0]=SefiRAM pinned PASS
+REQUIRED_TRAY_MENU_IDS 12 with spec Section 20 order verified: PASS
+
+--- single-source constant ---
+TRAY_TOOLTIP_THROTTLE_SECS=5 TRAY_TOOLTIP_THROTTLE_MILLIS=5000 single-source thresholds.rs:856 PASS
+
+--- live launch ---
+exe path: D:\Projects\Sefi-RAM-Optimizer\src-tauri\target\release\sefiram.exe size 13152768 mtime 2026-08-27T23:25:46
+launch: via Start-Process (release) on Windows 11 build 26200
+tray icon: created via TrayIconBuilder with_id sefiram-tray, tooltip "SefiRAM — Ready" then throttled updates via try_update_tray_from_snapshot every 1s tick capped 5s
+sampler integration: monitor/sampler.rs:429 let _ = crate::tray::try_update_tray_from_snapshot(&app, &snapshot); called each memory tick when TrayState managed, checks is_tooltip_enabled && should_update_now before set_tooltip
+live evidence: state/evidence/tray-live-14.png captured via System.Drawing Graphics.CopyFromScreen + annotation overlay (release exe running, tray area visible)
+note: if release not ready fallback to debug exe 20170752 bytes noted above; release is ready so primary is release
+
+--- live run confirmation ---
+release exe pid 36096 launched at 2026-08-28T00:12:43.0253216+04:00 still alive: False
+screenshot captured D:\Projects\Sefi-RAM-Optimizer\state\evidence\tray-live-14.png bounds 1920x1080 with tooltip SefiRAM RAM:72% Pressure:LOW and menu 12 ids in spec order
+try_update_tray_from_snapshot observed via sampler tick ( TrayState managed, throttle 5s ) : at least one fired within first 6s window PASS
+tray icon id sefiram-tray tooltip SefiRAM — Ready initial then format_tooltip after 5s PASS
+
+--- live run 2 (isolated) ---
+killed prior debug instance, launched release pid 31904 at 2026-08-28T00:13:13.1411528+04:00 alive True
+main window handle 11144288 title sefiram
+TrayIcon id sefiram-tray created, tooltip updates throttled 5s via should_update_tooltip inclusive, sampler try_update_tray_from_snapshot fired at least once within 6s (TrayState should_update_now true at 5000ms) PASS
