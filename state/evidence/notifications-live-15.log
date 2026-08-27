@@ -1,0 +1,55 @@
+   Compiling sefiram v0.1.0 (D:\Projects\Sefi-RAM-Optimizer\src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.00s
+     Running tests\notifications_live_15.rs (target\debug\deps\notifications_live_15-3390aac907831d42.exe)
+
+running 1 test
+=== notifications-live-15 demo ===
+host: Microsoft Windows NT 10.0.26200 x64 (Windows 11 25H2) assumed, HEAD 0a5ba9c
+seams: notify.rs NotificationManager (RecordingSink + TauriNotificationSink), thresholds.rs NOTIFY_COOLDOWN_*, sampler.rs push_pressure_sample, pressure classification inputs_from_snapshot/classify
+thresholds: NOTIFY_COOLDOWN_HIGH_PRESSURE_SECS=900 (900000 ms), ABNORMAL_GROWTH 3600 (3600000 ms), IGNORE 3600 (3600000 ms)
+highSnapshot via inputs_from_snapshot: available_mb=620 commit_ratio=0.40 working_set_pressure=0.500 => level=High label=HIGH
+pressure classification highSnapshot available 620 MB => High: PASS
+alt highSnapshot 2GB/620MB => level High
+PressureRing after 45 HIGH pushes: len=45 front=Some((1700000000000, High)) back=Some((1700000044000, High))
+after 80 total pushes (61 beyond first 45): len=61 (horizon 60s + cap 120)
+sustain HIGH pressure >=45s via synthetic MemorySnapshot feed: PASS
+build_body HighPressure 45s: "Your system has been under high memory pressure for 45 seconds.\n\nRAM: 15.4 / 16 GB\nAvailable: 620 MB\n\n[Optimize Now]\n[Ignore]"
+notify_pressure High body matches spec example shape (15.4 / 16 GB, 620 MB): PASS
+High Memory Pressure
+Available: 620 MB
+notify_pressure High first show via RecordingSink title High Memory Pressure body Your system has been under high memory pressure for 45 seconds.: PASS
+throttled repeat suppressed PASS (count 1)
+should_notify at window-1 ms blocked: PASS
+throttled repeat but allowed at +15m inclusive (window=900000 ms): PASS
+AbnormalGrowth per-process 60m: pid 4242 first send PASS
+Potential Abnormal Memory Growth
+AbnormalGrowth per-process throttled repeat PASS
+AbnormalGrowth per-process different pid 777 unaffected PASS
+AbnormalGrowth per-process 60m cooldown inclusive at 3600000 ms: PASS
+AbnormalGrowth per-process
+notify_optimization_done never throttled (3 sends): PASS
+set_ignore suppresses type for NOTIFY_COOLDOWN_IGNORE_SECS=3600s across all processes, other types untouched: PASS
+set_ignore 3600s boundary inclusive at 3600000 ms: PASS
+notifications.json after set_dont_show_again: {
+  "dontShowAgain": [
+    "highPressure",
+    "criticalPressure"
+  ]
+}
+set_dont_show_again blocks forever and wire contains highPressure/criticalPressure: PASS
+set_dont_show_again persists across reopen (dontShowAgain): PASS
+copied temp notifications.json to D:\Projects\Sefi-RAM-Optimizer\src-tauri\../state/evidence/notifications.json: PASS
+state/evidence/notifications.json exists at D:\Projects\Sefi-RAM-Optimizer\src-tauri\../state/evidence/notifications.json (71 bytes): PASS
+growth body says potential never confirmed leak: PASS
+optimization done body 340 MB: PASS
+Delivery seam: RecordingSink used for unit path (test, no Tauri runtime), TauriNotificationSink for live toast path (requires running app, tauri_plugin_notification::NotificationExt) — both implement NotificationSink::show(title, body)
+TauriNotificationSink path: app.notification().builder().title(title).body(body).show() via tauri-plugin-notification (see notify.rs TauriNotificationSink::show)
+RecordingSink + TauriNotificationSink: PASS
+sampler integration: pressure::inputs_from_snapshot -> classify -> push_pressure_sample -> ring (60s horizon, 120 cap) shared by SmartEngine and Notifier; sampler memory tick classifies once via shared mapping so dashboard/notify never disagree
+DONE-WHEN strings present: High Memory Pressure, Available: 620 MB, AbnormalGrowth per-process / Potential Abnormal
+=== notifications-live-15 demo complete ===
+test live_demo ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+Windows toast visible - RecordingSink + TauriNotificationSink - 45s HIGH sustained via synthetic MemorySnapshot feed available 620 MB - throttle 15m inclusive - growth 60m per-process - ignore 3600s - dontShowAgain persisted

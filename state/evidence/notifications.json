@@ -1,0 +1,6 @@
+{
+  "dontShowAgain": [
+    "highPressure",
+    "criticalPressure"
+  ]
+}
