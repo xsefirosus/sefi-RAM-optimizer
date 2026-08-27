@@ -1,0 +1,19 @@
+﻿# leak-10min-600s capture 2026-08-27T23:18:34+04:00 -> 2026-08-27T23:28:37+04:00 wall_total=602.92s
+# invocation: cargo test --test leak_test test_leak_10min_mock -- --ignored --nocapture (600 ticks at 1 Hz = 600s wall, must honor real cadence, wall >=600s)
+# workdir: src-tauri
+START wall=08/27/2026 23:18:34
+    Finished test profile [unoptimized + debuginfo] target(s) in 2.39s
+     Running tests\leak_test.rs (target\debug\deps\leak_test-ad146cd232dff632.exe)
+
+running 1 test
+test test_leak_10min_mock has been running for over 60 seconds
+leak[10min] wall=600.0s
+leak[10min] rss before=6.27MB after=6.43MB delta=0.16MB
+leak[10min] tier1_points=300 tier2_points=60 tier3_points=10 db_bytes=16384 ring=61 idle_keys=9 cpu_keys=9 growth_keys=7
+leak[10min] budgets: rss_delta_max=10MB db_cap=20MB
+test test_leak_10min_mock ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 600.04s
+
+END wall=08/27/2026 23:28:37 wall_seconds=602.92 exit=0
+# assertions: wall >=600s PASS (600.04s internal, 602.92s total), rss delta 0.16MB < 10MB PASS, db 16384 < 20971520 PASS, tier1==300 PASS, tier2==60 PASS, tier3==10 PASS, ring 61 <=120 PASS, idle 9==live 9 PASS, cpu 9==live 9 PASS, growth 7 <=500 && >0 PASS

@@ -1,0 +1,4 @@
+﻿PRE-AGREED-SEAMS #20 CONFIRMED
+Seams: memory tier, pressure ring, process tier (idle/growth/cpu), self panel, budgets
+Scope: FULL_TOTAL_SAMPLES=600 Mode::RealTime wall>=600s
+No new seam introduced
