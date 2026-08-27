@@ -1,0 +1,79 @@
+
+running 4 tests
+=== Process Parity -- enumerate top-3 by WS ===
+  rank pid 6468 name opencode.exe         WS 941.68 MB private Some("1788.19 MB")
+  rank pid 29576 name chrome.exe           WS 471.04 MB private Some("582.32 MB")
+  rank pid 31576 name claude.exe           WS 371.81 MB private Some("818.33 MB")
+  rank pid 31984 name chrome.exe           WS 337.18 MB private Some("479.58 MB")
+  rank pid 35940 name opencode.exe         WS 335.26 MB private Some("1527.15 MB")
+own PID = 35408
+top-3 WS PIDs = [6468, 29576, 31576]
+
+| PID   | Name                 | Provider WS (MB) | Ground WS (MB) | WS diff (MB) | WS allowed (MB) | Verdict |
+|-------|----------------------|------------------|----------------|--------------|-----------------|---------|
+| PID   | Name                 | Provider Priv (MB) | Ground Priv (MB) | Priv diff | Allowed | Verdict | (private follows)
+| 35408 | windows_parity_harness-86ec09b31dc67c54.exe |             7.60 |           7.59 |         0.01 |            2.00 | PASS |
+workingSet parity PASS for pid 35408 (windows_parity_harness-86ec09b31dc67c54.exe): provider 7.60 MB vs ground 7.59 MB diff 0.01 MB <= allowed 2.00 MB (max(5%,2MB))
+privateBytes parity PASS for pid 35408: provider 1.89 MB vs ground 1.88 MB diff 0.00 MB <= allowed 2.00 MB
+| 6468  | opencode.exe         |           941.74 |         941.74 |         0.00 |           47.09 | PASS |
+workingSet parity PASS for pid 6468 (opencode.exe): provider 941.74 MB vs ground 941.74 MB diff 0.00 MB <= allowed 47.09 MB (max(5%,2MB))
+privateBytes parity PASS for pid 6468: provider 1788.31 MB vs ground 1788.31 MB diff 0.00 MB <= allowed 89.42 MB
+| 29576 | chrome.exe           |           471.04 |         471.04 |         0.00 |           23.55 | PASS |
+workingSet parity PASS for pid 29576 (chrome.exe): provider 471.04 MB vs ground 471.04 MB diff 0.00 MB <= allowed 23.55 MB (max(5%,2MB))
+privateBytes parity PASS for pid 29576: provider 582.32 MB vs ground 582.32 MB diff 0.00 MB <= allowed 29.12 MB
+| 31576 | claude.exe           |           371.81 |         371.81 |         0.00 |           18.59 | PASS |
+workingSet parity PASS for pid 31576 (claude.exe): provider 371.81 MB vs ground 371.81 MB diff 0.00 MB <= allowed 18.59 MB (max(5%,2MB))
+privateBytes parity PASS for pid 31576: provider 818.33 MB vs ground 818.33 MB diff 0.00 MB <= allowed 40.92 MB
+
+process parity checked 4 PIDs (own + top-3 accessible) -- workingSet/private within +/-5% or +/-2MB PASS
+Task Manager visual delta note PASS: enumerate sorted WS and per-PID detail match Task Manager Processes WS/private within rounding (+/-0.1 MB).
+test parity_process_workingset_private_within_tolerance_for_own_and_top3 ... ok
+commit% range PASS: 72.38200835335397 in [0,100] (limit 49058713600)
+Task Manager rounding PASS: total 15.24255 GB -> 15.24 GB err 0.00255 <0.01
+test parity_commit_percentage_and_task_manager_rounding_within_bounds ... ok
+=== RAM Parity -- Task Manager (documented APIs) ===
+provider total_physical_bytes   = 16366567424 (15608.38 MB)
+null-sentinel honesty PASS: active=None modified=None free=None zeroed=None -> UI --
+ground  GetPhysicallyInstalled  = 17179869184 (16384.00 MB) KiB -> bytes ceiling
+ground  GlobalMemoryStatusEx.total = 16366567424 (15608.38 MB)
+ground  GlobalMemoryStatusEx.avail = 3238785024 (3088.75 MB)
+provider available_physical_bytes = 3238072320 (3088.07 MB)
+provider used_physical_bytes     = 13128495104 (12520.31 MB)
+provider commit 33864.56 MB / 46786.04 MB (Some(72.38177457633132)%)
+ground  commit 33860.56 MB / 46786.04 MB (derived from GMS)
+perf    PageSize=4096, KernelPaged=211134 pages, KernelNonpaged=300847 pages, SystemCache=484987 pages
+
+| Metric            | Provider (MB) | Ground Truth (MB) | Delta (MB) | Verdict |
+|-------------------|---------------|-------------------|------------|---------|
+| total_physical    |      15608.38 |          16384.00 |     775.62 | PASS |
+total ceiling PASS: provider 16366567424 <= installed 17179869184 reservation 813301760 <= tolerance 2147483648 (installed/8)
+GMS total equality PASS: provider == GMS == 16366567424
+| available         |       3088.07 |           3088.75 |       0.68 | PASS |
+available parity PASS: provider 3238072320 vs GMS 3238785024 drift 712704 <= ceiling 2045820928 (max(total/8,512MiB))
+used identity PASS: used = total - available = 13128495104
+| commit%           |          72.4 |              72.4 |       0.01 | PASS |
+commit% parity PASS: provider 72.38177457633132% in [0,100] vs GMS 72.37321666746679% diff 0.009
+| pagedPoolBytes    |        825.55 |            824.74 |       0.80 | PASS |
+pagedPoolBytes pool parity PASS: provider 865648640 vs GetPerformanceInfo 864804864 diff 843776 <= allowed 43240243
+| nonpagedPoolBytes |       1175.66 |           1175.18 |       0.48 | PASS |
+nonpagedPoolBytes pool parity PASS: provider 1232773120 vs GetPerformanceInfo 1232269312 diff 503808 <= allowed 61613465
+| systemCacheBytes  |       1894.76 |           1894.48 |       0.28 | PASS |
+systemCacheBytes pool parity PASS: provider 1986797568 vs GetPerformanceInfo 1986506752 diff 290816 <= allowed 198650675
+null-sentinel honesty PASS: active/modified/zeroed/free are None -> UI --
+
+Task Manager visual delta note PASS: provider GB values within +/-0.01 GB rounding vs Task Manager Performance->Memory (total/available/commit).
+frontend format.ts null->-- PASS: EM_DASH "--" guarded in formatBytes/formatGb/formatPercent/formatCpu
+test parity_ram_total_available_commit_and_pools_with_documented_apis ... ok
+frontend diagnostics.ts tooltip PASS: UNAVAILABLE_METRIC_TOOLTIP cites GlobalMemoryStatusEx/GetPerformanceInfo/PDH/NtQuery + never estimates
+frontend DiagnosticsPage UnavailableMetric PASS: Physical Memory Active/Modified/Free/Zeroed render -- with tooltip (count 13)
+frontend MemoryTiles DASH PASS: tiles render null as -- via format helpers
+frontend format helper simulation PASS: None -> --, Some(0) -> 0 B
+
+Frontend parity PASS: format.ts Option null -> -- via UnavailableMetric with UNAVAILABLE_METRIC_TOOLTIP
+test parity_null_sentinel_honesty_and_frontend_format_renders_emdash ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+
+   Compiling sefiram v0.1.0 (D:\Projects\Sefi-RAM-Optimizer\src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.93s
+     Running tests\windows_parity_harness.rs (target\debug\deps\windows_parity_harness-86ec09b31dc67c54.exe)
