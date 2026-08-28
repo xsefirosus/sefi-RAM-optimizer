@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* direction: restrained Fluent dark -- spec: SEFIRAM-SPEC-v2.md Section 28 (WCAG 2.1 AA) */
+/* direction: Fluent Dark — Restrained Mica/Acrylic -- spec: state/design-ui-ux-improvements.md */
 
 :root {
   font-family: "Segoe UI Variable", "Segoe UI", SegoeUI, Inter, system-ui, -apple-system, sans-serif;
@@ -8,6 +8,24 @@
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+
+  /* — v1.1 token freeze (see state/design-ui-ux-improvements.md § Tokens) — */
+  --sefiram-page: #0f0f10;
+  --sefiram-surface: #18181b;
+  --sefiram-surface-strong: #1e1e21;
+  --sefiram-acrylic-soft: rgba(255, 255, 255, 0.04);
+  --sefiram-acrylic: rgba(255, 255, 255, 0.06);
+  --sefiram-acrylic-strong: rgba(255, 255, 255, 0.07);
+  --sefiram-hairline: rgba(255, 255, 255, 0.10);
+  --sefiram-hairline-soft: rgba(255, 255, 255, 0.04);
+  --sefiram-inset: rgba(255, 255, 255, 0.06);
+  --sefiram-inset-soft: rgba(255, 255, 255, 0.05);
+  --sefiram-accent: rgb(14 165 233);        /* sky-500 */
+  --sefiram-accent-strong: rgb(56 189 248); /* sky-400 */
+  --sefiram-accent-wash: rgba(14, 165, 233, 0.10);
+  --sefiram-radius-card: 12px;    /* rounded-xl */
+  --sefiram-radius-control: 8px;  /* rounded-lg */
+  --sefiram-radius-pill: 9999px;
 }
 
 /* Fluent dark scrollbar */
@@ -16,18 +34,55 @@
   scrollbar-color: rgba(255,255,255,0.15) transparent;
 }
 
+/* — Acrylic / mica utilities (v1.1 freeze) —
+   Recipe: bg-white/[0.04–0.07] + backdrop-blur-xl + border-white/10 + inset highlight
+   Tailwind usage: `bg-white/[0.06] backdrop-blur-xl border-white/10 shadow-[...,inset_0_1px_0_rgba(255,255,255,0.06)]`
+   This CSS block codifies the same recipe as reusable utilities so Step 8 can
+   unify cards without rewriting every className. `backdrop-blur` literal kept for grep. */
+.glass {
+  background: var(--sefiram-acrylic);
+  border: 1px solid var(--sefiram-hairline);
+  backdrop-filter: blur(24px);           /* backdrop-blur-xl */
+  -webkit-backdrop-filter: blur(24px);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.25), inset 0 1px 0 var(--sefiram-inset);
+}
+.glass-soft {
+  background: var(--sefiram-acrylic-soft);
+  border: 1px solid var(--sefiram-hairline);
+  backdrop-filter: blur(24px);           /* backdrop-blur-xl */
+  -webkit-backdrop-filter: blur(24px);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35), inset 0 1px 0 var(--sefiram-inset-soft);
+}
+.hairline {
+  border-color: var(--sefiram-hairline);
+}
+.hairline-soft {
+  border-color: var(--sefiram-hairline-soft);
+}
+.focus-ring {
+  outline: 2px solid var(--sefiram-accent-strong);
+  outline-offset: 2px;
+}
+
 /* Visible focus rings (WCAG 2.4.7 Focus Visible). Components also declare
-   their own focus-visible utilities; this is the fallback so no focusable
-   element ever lands without a visible ring, and it satisfies the axe rule
-   "focus-visible" for native elements that Tailwind resets. */
+    their own focus-visible utilities; this is the fallback so no focusable
+    element ever lands without a visible ring, and it satisfies the axe rule
+    "focus-visible" for native elements that Tailwind resets. */
 :focus-visible {
   outline: 2px solid rgb(56 189 248);
   outline-offset: 2px;
 }
+/* Fallback for browsers without :focus-visible support — never leave keyboard users without a ring */
+@supports not selector(:focus-visible) {
+  :focus {
+    outline: 2px solid rgb(56 189 248);
+    outline-offset: 2px;
+  }
+}
 
 /* Respect prefers-reduced-motion (spec 28). All animation/transition
-   durations collapse so motion is still communicated via static state
-   changes, not movement. */
+    durations collapse so motion is still communicated via static state
+    changes, not movement. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

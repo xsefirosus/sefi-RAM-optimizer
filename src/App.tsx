@@ -4,8 +4,8 @@ import { PressureLiveRegion } from "./components/a11y/PressureLiveRegion";
 import { Dashboard } from "./components/dashboard/Dashboard";
 import { DiagnosticsPage } from "./components/diagnostics/DiagnosticsPage";
 import { PANEL_IDS, ViewTabs, type ViewKey } from "./components/nav/ViewTabs";
+import { SettingsPage } from "./components/settings/SettingsPage";
 import { SimulationBanner } from "./components/SimulationBanner";
-import { SimulationToggle } from "./components/settings/SimulationToggle";
 import { getSimulationMode } from "./lib/simulation";
 
 function App() {
@@ -93,28 +93,11 @@ function App() {
             <DiagnosticsPage />
           </div>
         ) : (
-          <div
-            id={PANEL_IDS.settings}
-            role="tabpanel"
-            aria-labelledby="tab-settings"
-            tabIndex={0}
-            className="space-y-6"
-          >
-            <div>
-              <h2 className="text-lg font-semibold tracking-tight">Settings</h2>
-              <p className="mt-1 text-xs text-zinc-400">
-                General, monitoring, smart optimization, notifications, and advanced options.
-              </p>
-            </div>
-            <section aria-labelledby="advanced-heading" className="space-y-3">
-              <h3 id="advanced-heading" className="text-sm font-semibold text-zinc-200">
-                Advanced
-              </h3>
-              <SimulationToggle
-                controlledEnabled={simulationEnabled}
-                onEnabledChange={setSimulationEnabled}
-              />
-            </section>
+          <div id={PANEL_IDS.settings} role="tabpanel" aria-labelledby="tab-settings" tabIndex={0}>
+            <SettingsPage
+              simulationEnabled={simulationEnabled}
+              onSimulationEnabledChange={setSimulationEnabled}
+            />
           </div>
         )}
         <p className="mt-6 text-center text-xs text-zinc-400">
