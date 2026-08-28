@@ -80,14 +80,11 @@ function niceStep(roughStep: number): number {
 }
 
 /**
- * Y-scale decision for the memory chart (single honest scale, no dual axis):
+ * Y-scale decision for the memory chart — left axis (RAM used / available):
  *
  * Zero-baseline linear range whose top is `dataMax` rounded UP to the next
- * nice tick (~4 divisions). Commit legitimately exceeds physical RAM on
- * Windows (commit limit = RAM + pagefile), so it dominates any shared scale —
- * that squash is truthful and kept; what this fixes is the default padded
- * min/max range, which floated the baseline and produced off-tick labels.
- * No numbers are fabricated: 0 baseline + round GB ceiling only.
+ * nice tick (~4 divisions). Honest 0 baseline + round GB ceiling only — no
+ * numbers fabricated, no padded min/max float.
  */
 export function memoryYRange(
   _self: unknown,
@@ -102,7 +99,27 @@ export function memoryYRange(
   return [0, top];
 }
 
-/** Default chart options: dark Fluent palette, GB units, explicit gaps. */
+/**
+ * Right-axis Y-scale for Commit (bytes → GB, violet-400).
+ *
+ * Same honest 0-baseline nice-step logic as {@link memoryYRange} but on a
+ * dedicated `commit` scale so Commit (RAM + pagefile) no longer squashes the
+ * left RAM scale when it legitimately exceeds physical RAM on Windows.
+ * Separate scale keeps both axes truthful and readable.
+ */
+export function commitYRange(
+  _self: unknown,
+  _dataMin: number | null | undefined,
+  dataMax: number | null | undefined,
+): [number, number] {
+  const max =
+    typeof dataMax === "number" && Number.isFinite(dataMax) && dataMax > 0 ? dataMax : 0;
+  if (max === 0) return [0, 1];
+  const top = Number((Math.ceil(max / niceStep(max / 4)) * niceStep(max / 4)).toPrecision(12));
+  return [0, top];
+}
+
+/** Default chart options: dark Fluent palette, GB units, explicit gaps, dual Y-scales. */
 export function buildChartOptions(
   width: number,
   height: number,
@@ -125,6 +142,7 @@ export function buildChartOptions(
         stroke: SERIES_STYLES.used,
         width: 1.5,
         spanGaps: false,
+        scale: "y",
         value: gbLegendValue,
         points: { show: false },
       },
@@ -133,6 +151,7 @@ export function buildChartOptions(
         stroke: SERIES_STYLES.available,
         width: 1.5,
         spanGaps: false,
+        scale: "y",
         value: gbLegendValue,
         points: { show: false },
       },
@@ -141,16 +160,26 @@ export function buildChartOptions(
         stroke: SERIES_STYLES.commit,
         width: 1.5,
         spanGaps: false,
+        scale: "commit",
         value: gbLegendValue,
         points: { show: false },
       },
     ],
     axes: [
-      { ...commonAxis, values: timeAxisValues },
-      { ...commonAxis, values: gbAxisValues },
+      { ...commonAxis, values: timeAxisValues, scale: "x" },
+      { ...commonAxis, values: gbAxisValues, scale: "y", side: 3 },
+      {
+        ...commonAxis,
+        values: gbAxisValues,
+        scale: "commit",
+        side: 1,
+        grid: { show: false },
+      },
     ],
     scales: {
+      x: { time: true },
       y: { range: memoryYRange },
+      commit: { range: commitYRange },
     },
     legend: {
       show: true,

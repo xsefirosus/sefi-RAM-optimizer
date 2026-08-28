@@ -1,8 +1,10 @@
 /**
- * Memory history chart card (plan P2-T7).
+ * Memory history chart card (plan P2-T7 + P1.1 Step 4 polish).
  *
  * Composition: `useHistoryRange` (fetch + live tail) → `toAlignedData`
- * (bytes → GB) → `UPlotChart` (single imperative instance), with the
+ * (bytes → GB) → `UPlotChart` (single imperative instance, dual Y-scales:
+ * RAM used/available on left `y` via `memoryYRange`, Commit on right
+ * `commit` via `commitYRange`, shared time X, `spanGaps: false`), with the
  * accessible `RangeSelector` controlling the window. Follows the dashboard's
  * Fluent-dark tile language (white/[0.06] surface, hairline border, blur).
  */
