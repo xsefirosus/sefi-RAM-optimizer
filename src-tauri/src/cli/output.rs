@@ -79,7 +79,10 @@ pub enum CliPayload {
     /// Detailed memory metrics (`--memory`); platform type doubles as wire.
     Memory(MemorySnapshot),
     /// Process table rows, working-set descending (`--processes`).
-    Processes(Vec<ProcessSnapshot>),
+    Processes {
+        /// Working-set descending, pid-asc tie-break, capped 25.
+        processes: Vec<ProcessSnapshot>,
+    },
     /// Full manual-run receipt (`--optimize`); the SAME Section 17 DTO the
     /// GUI result screen renders.
     Optimize(OptimizationReportDto),
@@ -172,7 +175,7 @@ pub fn render_human(payload: &CliPayload) -> String {
             lines.push(String::new());
             lines.join("\n")
         }
-        CliPayload::Processes(rows) => {
+        CliPayload::Processes { processes: rows } => {
             let mut lines = vec![format!("Processes ({} shown):", rows.len())];
             lines.push(format!(
                 "{:>7}  {:<24} {:>12} {:>8}",
@@ -400,6 +403,42 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn json_processes_renders_kind_and_array_and_roundtrips() -> Result<(), String> {
+        let row = ProcessSnapshot {
+            pid: 123,
+            name: "a.exe".into(),
+            access_denied: false,
+            executable_path: Some(r"C:\a.exe".into()),
+            cpu_percent: Some(1.0),
+            working_set_bytes: Some(1_024),
+            private_bytes: None,
+            commit_bytes: None,
+            peak_working_set_bytes: None,
+            paged_pool_bytes: None,
+            nonpaged_pool_bytes: None,
+            page_fault_count: None,
+            thread_count: None,
+            handle_count: None,
+            start_time_ms: None,
+        };
+        let payload = CliPayload::Processes {
+            processes: vec![row.clone()],
+        };
+        let json = render_json(&payload)?;
+        let value: serde_json::Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+        assert_eq!(value["kind"], "processes", "{json}");
+        assert!(
+            value.get("processes").and_then(|v| v.as_array()).is_some(),
+            "processes array: {json}"
+        );
+        assert_eq!(value["processes"][0]["pid"], 123, "{json}");
+        // roundtrip via typed envelope
+        let reparsed: CliPayload = serde_json::from_str(&json).map_err(|e| e.to_string())?;
+        assert_eq!(reparsed, payload, "roundtrip must preserve variant");
+        Ok(())
+    }
+
     // ── Human rendering ─────────────────────────────────────────────────────
 
     #[test]
@@ -451,7 +490,9 @@ mod tests {
             handle_count: None,
             start_time_ms: None,
         };
-        let text = render_human(&CliPayload::Processes(vec![row]));
+        let text = render_human(&CliPayload::Processes {
+            processes: vec![row],
+        });
         assert!(text.contains("7200"), "{text}");
         assert!(text.contains("photoshop.exe"), "{text}");
         assert!(text.contains("1610612736"), "{text}");
@@ -476,7 +517,9 @@ mod tests {
             handle_count: None,
             start_time_ms: None,
         };
-        let text = render_human(&CliPayload::Processes(vec![row.clone()]));
+        let text = render_human(&CliPayload::Processes {
+            processes: vec![row.clone()],
+        });
         assert!(text.contains("access denied"), "{text}");
         row.pid = 1;
     }

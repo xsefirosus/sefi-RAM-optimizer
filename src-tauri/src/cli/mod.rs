@@ -322,7 +322,7 @@ fn processes_outcome(ctx: &OpContext) -> Outcome {
             .then_with(|| a.pid.cmp(&b.pid))
     });
     rows.truncate(PROCESSES_TABLE_LIMIT);
-    Outcome::Success(CliPayload::Processes(rows))
+    Outcome::Success(CliPayload::Processes { processes: rows })
 }
 
 fn optimize_outcome(ctx: &OpContext) -> Outcome {

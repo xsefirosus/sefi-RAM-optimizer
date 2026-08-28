@@ -1,0 +1,40 @@
+# Pre-agreed seams checkpoint — STEP 8 (H) Close #17 CLI two-process live forwarding
+# Date: 2026-08-28  Host: Windows 11 build 26200  HEAD: 738fd58
+# Auditor: generator  Plan: state/plan-close-partials.md STEP 8
+# Required: no test is written at an unconfirmed seam. This is pre-implementation gate prior to gate.sh.
+
+Seams under test (confirmed scope, contract-first at API seam):
+- S1 LoopbackTransport 127.0.0.1:0 ephemeral port file under app_data_dir com.mary-rose.sefiram/cli-port (PORT_FILE_NAME)
+  * read_port / write_port_file atomic tmp+rename / instance_running TcpStream::connect_timeout 1s / roundtrip 10s
+  * MAX_REQUEST 64 KiB / MAX_RESPONSE 1 MiB bounds, newline-delimited JSON CliRequest/CliResponse
+  * default_data_dir mirrors tauri app_data_dir (%APPDATA%/com.mary-rose.sefiram)
+  * spawn_server binds 127.0.0.1:0, publishes port, serves handle_one_connection per incoming
+- S2 CliTransport trait (mocked in unit tests, LoopbackTransport in prod) — instance_running() bool, roundtrip()
+  * FakeTransport serving/fail_roundtrip branches pinned by tests
+- S3 resolve() order: 1) instance_running -> forward+print+mirror exit_code, 2) forward fails -> warn "note: could not reach..." + fallback headless, 3) no instance -> headless
+  * Sink Out/Err injection for capture, print_response reconstructs CliPayload typed view
+- S4 execute_request shared executor OpContext {provider, optimize, exclusions} — ONE route for headless AND in-instance server
+  * status/memory/processes/diagnostics reads via provider_snapshot + read_error_outcome (AccessDenied -> 3 else 1)
+  * processes: enumerate -> filter_visible (ExclusionStore Ignore hides) -> sort WS-desc pid-asc -> truncate 25
+  * optimize via ManualRunner::run_as(EntryPoint::Cli) -> SafetyManager gate single path
+- S5 ExclusionStore::filter_visible (Ignore hides from enumerate views, NeverOptimize stays visible, pathless stays)
+  * Mode vocabulary single-source safety::ExclusionMode, folded key case-insensitive
+- S6 CLI args strict (clap-derive): no flags or --elevated-relaunch alone => Ok(None) GUI launch, exactly one of --status/--memory/--processes/--optimize/--diagnostics + optional --json else ArgsError -> exit 2
+  * Command::flag, ALL array single definition site, clap argv[0] synthetic
+- S7 Output mapping: Outcome Success/Failure/InsufficientPrivileges -> EXIT_OK 0 / FAILURE 1 / USAGE 2 / PRIVILEGES 3
+  * CliPayload tagged kind camelCase reusable DTOs (MemorySnapshot etc), render_human deterministic GiB, render_json pretty
+  * classify_report zero-successes+every-skip ACCESS_DENIED => 3 else Success, classify_run_error Snapshot AccessDenied => 3
+- S8 Wire envelope: CliRequest{command} -> CliResponse{exit_code,payload?} newline JSON, bounded reads, unparsable => USAGE envelope
+- S9 Gate reuse: single-instance plugin (tauri-plugin-single-instance) remains GUI duplicate guard, LoopbackTransport is response channel
+
+Scope confirmation:
+- Budget: 1 dispatch, wall ~20-30 s (GUI bind + second process roundtrip, timeout 10s cap)
+- Needs: step 3 release build (release exe at src-tauri/target/release/bundle/... exists: 3302760 B nsis / 4775936 B msi, sefiram.exe 13152768 B)
+- Writes: state/evidence/cli-forwarding-17.log, state/evidence/cli-port-publish.log, PROGRESS.md row 17 PASS
+- DONE-WHEN: grep -q "\"kind\":\"memory\"" cli-forwarding-17.log && grep -q "exit_code.*0" cli-forwarding-17.log && grep -q "forward.*true\|instance_running.*true" cli-forwarding-17.log AND grep "^\| 17 \|.*PASS" PROGRESS.md
+- No new Cargo/npm deps unless justified; reuse LoopbackTransport, ExclusionStore, thresholds
+- Fix Processes --json serialization bug (internally tagged newtype Vec fails) before evidence capture — minimal fix struct variant {processes: Vec<ProcessSnapshot>}
+
+Confirmed: seams above are the only test seams for this slice. No unconfirmed seam will be tested.
+
+Signed: generator 2026-08-28
