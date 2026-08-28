@@ -652,6 +652,129 @@ pub fn get_simulation_scenarios() -> Vec<String> {
     }
 }
 
+// ── Exclusions (plan Step 3, spec Section 19) ──────────────────────────────
+
+/// Wire shape for one exclusion as seen by the settings UI.
+///
+/// Mirrors the `exclusions.json` on-disk shape `{ foldedKey: { path, mode } }`
+/// but flattened to an array element for the `get_exclusions` list. `mode` uses
+/// the JSON wire names `neverOptimize` / `alwaysWhenIdle` / `ignore` (single
+/// definition site stays `safety::ExclusionMode`; this module only maps the
+/// strings). `foldedKey` is the `trim() + to_lowercase()` lookup key — shown
+/// in the UI so users see why `C:\App\Tool.exe` and `c:\app\tool.exe` are the
+/// same row (Windows case-insensitive). No new crate; thin wrappers over the
+/// existing `ExclusionStore` seam already managed in `lib.rs`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExclusionWire {
+    /// Path exactly as last written (display fidelity).
+    pub path: String,
+    /// Wire name of the mode: `neverOptimize` | `alwaysWhenIdle` | `ignore`.
+    pub mode: String,
+    /// Folded lookup key (`trim` + `to_lowercase`) for case-insensitive display.
+    pub folded_key: String,
+}
+
+/// Fold an executable path to its storage/lookup key (mirrors
+/// `persistence::exclusions::fold_key` — `trim` + Unicode-aware lowercase).
+fn exclusion_fold_key(exe_path: &str) -> String {
+    exe_path.trim().to_lowercase()
+}
+
+fn exclusion_mode_to_wire(mode: crate::optimize::safety::ExclusionMode) -> &'static str {
+    match mode {
+        crate::optimize::safety::ExclusionMode::NeverOptimize => "neverOptimize",
+        crate::optimize::safety::ExclusionMode::AlwaysWhenIdle => "alwaysWhenIdle",
+        crate::optimize::safety::ExclusionMode::Ignore => "ignore",
+    }
+}
+
+fn exclusion_mode_from_wire(wire: &str) -> Option<crate::optimize::safety::ExclusionMode> {
+    match wire {
+        "neverOptimize" => Some(crate::optimize::safety::ExclusionMode::NeverOptimize),
+        "alwaysWhenIdle" => Some(crate::optimize::safety::ExclusionMode::AlwaysWhenIdle),
+        "ignore" => Some(crate::optimize::safety::ExclusionMode::Ignore),
+        _ => None,
+    }
+}
+
+fn exclusion_wire_from_entry(
+    entry: &crate::persistence::exclusions::ExclusionEntry,
+) -> ExclusionWire {
+    ExclusionWire {
+        folded_key: exclusion_fold_key(&entry.path),
+        path: entry.path.clone(),
+        mode: exclusion_mode_to_wire(entry.mode).to_owned(),
+    }
+}
+
+/// Pure core of `get_exclusions` — maps a slice of entries to wires (testable).
+#[must_use]
+pub fn get_exclusions_wire(
+    entries: &[crate::persistence::exclusions::ExclusionEntry],
+) -> Vec<ExclusionWire> {
+    entries.iter().map(exclusion_wire_from_entry).collect()
+}
+
+/// `get_exclusions()` — list every exclusion, deterministically ordered by
+/// folded path (the `BTreeMap` order), original spellings preserved.
+#[tauri::command]
+pub fn get_exclusions(
+    store: State<'_, std::sync::Arc<crate::persistence::exclusions::ExclusionStore>>,
+) -> Vec<ExclusionWire> {
+    let entries = store.list();
+    get_exclusions_wire(&entries)
+}
+
+/// Pure validation for `set_exclusion` mode string (trust-boundary check).
+#[must_use]
+pub fn parse_exclusion_mode_wire(
+    wire: &str,
+) -> Result<crate::optimize::safety::ExclusionMode, String> {
+    exclusion_mode_from_wire(wire).ok_or_else(|| {
+        format!(
+            "unknown exclusion mode {wire:?} — expected neverOptimize | alwaysWhenIdle | ignore"
+        )
+    })
+}
+
+/// `set_exclusion(path, mode)` — insert or overwrite one exclusion.
+///
+/// `path` is the full executable path (trust-boundary: blank rejected);
+/// `mode` is the wire name. Overwrites by folded key so re-setting the same
+/// path under different casing replaces the row and the latest spelling wins.
+/// Returns the stored wire (including the folded key) so the UI can update
+/// without a second round-trip. Enforcement stays inside `SafetyManager` — this
+/// command only persists.
+#[tauri::command]
+pub fn set_exclusion(
+    path: String,
+    mode: String,
+    store: State<'_, std::sync::Arc<crate::persistence::exclusions::ExclusionStore>>,
+) -> Result<ExclusionWire, String> {
+    let parsed = parse_exclusion_mode_wire(&mode)?;
+    store
+        .set_mode(&path, parsed)
+        .map_err(|err| err.to_string())?;
+    // The stored row reflects the trimmed spelling + folded key.
+    let trimmed = path.trim().to_owned();
+    Ok(ExclusionWire {
+        folded_key: exclusion_fold_key(&trimmed),
+        path: trimmed,
+        mode: exclusion_mode_to_wire(parsed).to_owned(),
+    })
+}
+
+/// `remove_exclusion(path)` — remove the exclusion for `path` (any casing).
+/// Returns `true` when a row was removed, `false` when absent (no write).
+#[tauri::command]
+pub fn remove_exclusion(
+    path: String,
+    store: State<'_, std::sync::Arc<crate::persistence::exclusions::ExclusionStore>>,
+) -> Result<bool, String> {
+    store.remove(&path).map_err(|err| err.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

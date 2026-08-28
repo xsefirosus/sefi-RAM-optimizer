@@ -21,6 +21,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getSettings, setSettings } from "../../lib/settings";
 import type { Settings } from "../../lib/settings";
 import { AdvancedSection } from "./AdvancedSection";
+import { ExclusionsManager } from "./ExclusionsManager";
 import { GeneralSection } from "./GeneralSection";
 import { MonitoringSection } from "./MonitoringSection";
 import { NotificationsSection } from "./NotificationsSection";
@@ -153,6 +154,7 @@ export function SettingsPage({ simulationEnabled, onSimulationEnabledChange }: S
         <MonitoringSection settings={settings} onPatch={handlePatch} disabled={saving} />
         <SmartOptimizationSection settings={settings} onPatch={handlePatch} disabled={saving} />
         <NotificationsSection settings={settings} onPatch={handlePatch} disabled={saving} />
+        <ExclusionsManager />
         <AdvancedSection />
         {/* Simulation toggle preserved from Step 1 placeholder until Step 6 polishes it into AdvancedSection.
             Controlled props keep banner in sync when present; fallback to internal state when absent. */}

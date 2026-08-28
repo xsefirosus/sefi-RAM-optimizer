@@ -49,7 +49,7 @@ function defaultSettings(): Settings {
 
 beforeEach(() => {
   h.invoke.mockReset();
-  // Default mock: get_settings resolves, set_settings echoes incoming, simulation stubs
+  // Default mock: get_settings resolves, set_settings echoes incoming, simulation stubs, exclusions stubs
   h.invoke.mockImplementation((cmd: string, args?: unknown) => {
     if (cmd === "get_settings") return Promise.resolve(defaultSettings());
     if (cmd === "set_settings") {
@@ -58,6 +58,12 @@ beforeEach(() => {
     }
     if (cmd === "get_simulation_mode") return Promise.resolve(false);
     if (cmd === "set_simulation_mode") return Promise.resolve((args as { enabled: boolean }).enabled);
+    if (cmd === "get_exclusions") return Promise.resolve([]);
+    if (cmd === "set_exclusion") {
+      const { path, mode } = args as { path: string; mode: string };
+      return Promise.resolve({ path: path.trim(), mode, foldedKey: path.trim().toLowerCase() });
+    }
+    if (cmd === "remove_exclusion") return Promise.resolve(true);
     return Promise.reject(new Error(`unexpected invoke ${cmd}`));
   });
 });

@@ -92,7 +92,10 @@ pub fn run() {
             commands::get_elevation_status,
             commands::get_simulation_mode,
             commands::set_simulation_mode,
-            commands::get_simulation_scenarios
+            commands::get_simulation_scenarios,
+            commands::get_exclusions,
+            commands::set_exclusion,
+            commands::remove_exclusion
         ])
         .setup(|app| {
             // Elevation relaunch marker (plan P5-T5, spec Section 25): when
