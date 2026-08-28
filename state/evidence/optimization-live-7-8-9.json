@@ -13,27 +13,27 @@
   },
   "live": {
     "after": {
-      "available_bytes": 4050558976,
-      "commit_bytes": 35119874048,
-      "commit_percentage": 71.58743365011512
+      "available_bytes": 3519512576,
+      "commit_bytes": 36220559360,
+      "commit_percentage": 66.55640304252337
     },
     "before": {
-      "available_bytes": 3426516992,
-      "commit_bytes": 35389014016,
-      "commit_percentage": 72.13604152881824
+      "available_bytes": 3208306688,
+      "commit_bytes": 36282519552,
+      "commit_percentage": 66.67025682016266
     },
     "exe_path": "C:\\Users\\Mary Rose\\AppData\\Roaming\\npm\\node_modules\\opencode-ai\\bin\\opencode.exe.DELETE.989ee9ed8b8280df3c70764c9f556346",
     "is_elevated": false,
     "pid": 6468,
-    "recovered_bytes": 741888000,
+    "recovered_bytes": 494120960,
     "result": "SUSTAINED",
     "timeline": {
-      "pre": 845172736,
-      "t0": 56377344,
-      "t10": 98107392,
-      "t30": 103284736
+      "pre": 619048960,
+      "t0": 55537664,
+      "t10": 111235072,
+      "t30": 124928000
     },
-    "wall_secs": 30.188966751098633
+    "wall_secs": 30.163883209228516
   },
   "mock_reverted": {
     "recovered_bytes": 0,
