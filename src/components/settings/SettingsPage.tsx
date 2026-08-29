@@ -25,7 +25,6 @@ import { ExclusionsManager } from "./ExclusionsManager";
 import { GeneralSection } from "./GeneralSection";
 import { MonitoringSection } from "./MonitoringSection";
 import { NotificationsSection } from "./NotificationsSection";
-import { SimulationToggle } from "./SimulationToggle";
 import { SmartOptimizationSection } from "./SmartOptimizationSection";
 
 export type SettingsPageProps = {
@@ -155,18 +154,10 @@ export function SettingsPage({ simulationEnabled, onSimulationEnabledChange }: S
         <SmartOptimizationSection settings={settings} onPatch={handlePatch} disabled={saving} />
         <NotificationsSection settings={settings} onPatch={handlePatch} disabled={saving} />
         <ExclusionsManager />
-        <AdvancedSection />
-        {/* Simulation toggle preserved from Step 1 placeholder until Step 6 polishes it into AdvancedSection.
-            Controlled props keep banner in sync when present; fallback to internal state when absent. */}
-        <section aria-labelledby="simulation-inline-heading" className="space-y-3">
-          <h3 id="simulation-inline-heading" className="text-sm font-semibold text-zinc-200">
-            Advanced — Simulation
-          </h3>
-          <SimulationToggle
-            controlledEnabled={simulationEnabled}
-            onEnabledChange={onSimulationEnabledChange}
-          />
-        </section>
+        <AdvancedSection
+          simulationEnabled={simulationEnabled}
+          onSimulationEnabledChange={onSimulationEnabledChange}
+        />
       </div>
 
       <p className="text-center text-xs text-zinc-500">Values are clamped and persisted — invalid inputs snap to the nearest valid tier.</p>
