@@ -12,6 +12,7 @@
 import { useMemo, useState } from "react";
 import { useHistoryRange } from "../../hooks/useHistoryRange";
 import { toAlignedData, type HistoryRangeSecs } from "../../lib/history";
+import { HistoryExport } from "./HistoryExport";
 import { RangeSelector } from "./RangeSelector";
 import { UPlotChart } from "./UPlotChart";
 
@@ -44,7 +45,10 @@ export function MemoryHistoryChart() {
           <h2 className="text-[11px] font-semibold tracking-[0.14em] text-zinc-400 uppercase">
             Memory history
           </h2>
-          <RangeSelector value={range} onChange={setRange} />
+          <div className="flex flex-wrap items-center gap-2">
+            <RangeSelector value={range} onChange={setRange} />
+            <HistoryExport points={points} rangeSecs={range} />
+          </div>
         </div>
 
         {error ? (
