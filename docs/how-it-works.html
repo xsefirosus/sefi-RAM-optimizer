@@ -1,0 +1,891 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>How SefiRAM Works — Simple, Honest RAM Care</title>
+<meta name="description" content="How SefiRAM watches, understands, and safely frees your RAM — no fake cleaners, no jargon.">
+<style>
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --bg:#0f0f10;
+    --bg2:#171719;
+    --surface:rgba(32,32,33,0.7);
+    --surface2:rgba(42,42,44,0.6);
+    --surface-hover:rgba(48,48,50,0.8);
+    --border:rgba(255,255,255,0.07);
+    --border2:rgba(255,255,255,0.11);
+    --text:#f5f5f7;
+    --muted:#9a9aa0;
+    --muted2:#6e6e73;
+    --accent:#60cdff;
+    --accent2:#4daaf0;
+    --accent-bg:rgba(96,205,255,0.11);
+    --accent-border:rgba(96,205,255,0.22);
+    --green:#6ccb5f;
+    --green-bg:rgba(108,203,95,0.11);
+    --green-border:rgba(108,203,95,0.22);
+    --amber:#ffb900;
+    --amber-bg:rgba(255,185,0,0.11);
+    --amber-border:rgba(255,185,0,0.22);
+    --red:#ff5a5a;
+    --red-bg:rgba(255,90,90,0.10);
+    --red-border:rgba(255,90,90,0.22);
+    --radius:14px;
+    --radius-lg:18px;
+    --radius-xl:22px;
+  }
+  html{scroll-behavior:smooth}
+  body{
+    font-family:"Segoe UI Variable","Segoe UI",SegoeUI,-apple-system,BlinkMacSystemFont,Roboto,"Helvetica Neue",Arial,sans-serif;
+    background:var(--bg);
+    color:var(--text);
+    line-height:1.6;
+    -webkit-font-smoothing:antialiased;
+    overflow-x:hidden;
+  }
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  /* header */
+  .topbar{
+    position:sticky;top:0;z-index:40;
+    backdrop-filter:blur(20px) saturate(180%);
+    -webkit-backdrop-filter:blur(20px) saturate(180%);
+    background:rgba(15,15,16,0.78);
+    border-bottom:1px solid var(--border);
+  }
+  .topbar-inner{
+    max-width:1120px;margin:0 auto;padding:12px 24px;
+    display:flex;align-items:center;justify-content:space-between;gap:16px;
+  }
+  .brand{display:flex;align-items:center;gap:10px;font-weight:600;letter-spacing:-0.02em}
+  .brand-mark{
+    width:32px;height:32px;border-radius:8px;
+    background:linear-gradient(135deg,#60cdff 0%,#0078d4 100%);
+    display:grid;place-items:center;
+    box-shadow:0 4px 16px rgba(96,205,255,0.3);
+  }
+  .brand span{font-size:15px}
+  .brand small{font-weight:400;color:var(--muted);font-size:12px;margin-left:6px;letter-spacing:0.02em}
+  .top-links{display:flex;gap:18px;align-items:center;font-size:13px}
+  .top-links a{color:var(--muted);font-weight:500}
+  .top-links a:hover{color:var(--text)}
+  .pill{
+    display:inline-flex;align-items:center;gap:6px;
+    font-size:11px;font-weight:600;letter-spacing:0.06em;text-transform:uppercase;
+    padding:5px 10px;border-radius:999px;
+    background:var(--accent-bg);border:1px solid var(--accent-border);color:var(--accent);
+  }
+  .dot{width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green)}
+  /* layout */
+  .wrap{max-width:1120px;margin:0 auto;padding:0 24px}
+  /* hero */
+  .hero{
+    padding:48px 0 32px;
+    position:relative;overflow:hidden;
+  }
+  .hero::before{
+    content:"";
+    position:absolute;inset:-40% -20% auto -20%;height:620px;
+    background:radial-gradient(ellipse 70% 60% at 50% 0%, rgba(96,205,255,0.11) 0%, rgba(96,205,255,0) 62%),
+               radial-gradient(ellipse 50% 40% at 80% 20%, rgba(139,92,246,0.09) 0%, transparent 60%);
+    pointer-events:none;
+  }
+  .hero-grid{
+    display:grid;grid-template-columns:1.15fr 0.85fr;gap:32px;align-items:center;position:relative;
+  }
+  .eyebrow{
+    display:inline-flex;align-items:center;gap:8px;
+    font-size:12px;font-weight:600;letter-spacing:0.07em;text-transform:uppercase;color:var(--muted);
+    margin-bottom:14px;
+  }
+  .eyebrow::before{content:"";width:20px;height:1px;background:var(--border2);display:inline-block}
+  h1{
+    font-size:44px;line-height:1.05;letter-spacing:-0.03em;font-weight:700;
+    margin-bottom:14px;
+  }
+  h1 em{font-style:normal;background:linear-gradient(90deg,#60cdff,#a78bfa);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .hero p.lead{font-size:17px;color:var(--muted);line-height:1.6;max-width:560px;margin-bottom:22px}
+  .cta-row{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px}
+  .btn{
+    display:inline-flex;align-items:center;gap:8px;
+    padding:10px 18px;border-radius:999px;font-size:14px;font-weight:600;
+    border:1px solid transparent;cursor:pointer;transition:all .15s;
+  }
+  .btn-primary{background:var(--text);color:#0f0f10;border-color:var(--text)}
+  .btn-primary:hover{background:#fff;transform:translateY(-1px)}
+  .btn-ghost{background:var(--surface);border-color:var(--border2);color:var(--text);backdrop-filter:blur(12px)}
+  .btn-ghost:hover{background:var(--surface-hover)}
+  .trust-row{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--muted2)}
+  .trust-row span{display:inline-flex;gap:6px;align-items:center}
+  /* hero visual */
+  .hero-card{
+    background:linear-gradient(180deg, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0.03) 100%);
+    border:1px solid var(--border2);border-radius:var(--radius-xl);
+    backdrop-filter:blur(24px) saturate(160%);-webkit-backdrop-filter:blur(24px) saturate(160%);
+    padding:16px;box-shadow:0 16px 48px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.06);
+    position:relative;overflow:hidden;
+  }
+  .hero-card::after{
+    content:"";position:absolute;inset:0;border-radius:inherit;
+    background:linear-gradient(180deg, rgba(255,255,255,0.06) 0%, transparent 40%);pointer-events:none;
+  }
+  .card-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;position:relative;z-index:1}
+  .card-head b{font-size:13px;letter-spacing:-0.01em}
+  .live{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:var(--green);background:var(--green-bg);border:1px solid var(--green-border);padding:4px 8px;border-radius:999px}
+  .gauge-wrap{display:grid;grid-template-columns:112px 1fr;gap:14px;align-items:center;background:rgba(0,0,0,0.22);border:1px solid var(--border);border-radius:14px;padding:12px;position:relative;z-index:1}
+  .gauge{width:112px;height:112px;position:relative;display:grid;place-items:center}
+  .gauge svg{transform:rotate(-90deg)}
+  .gauge-center{position:absolute;display:grid;place-items:center;text-align:center}
+  .gauge-center strong{font-size:22px;line-height:1;letter-spacing:-0.03em}
+  .gauge-center span{font-size:10px;letter-spacing:0.08em;text-transform:uppercase;color:var(--muted);font-weight:600}
+  .gauge-legend{display:grid;gap:8px}
+  .legend-row{display:flex;align-items:center;justify-content:space-between;font-size:12px}
+  .legend-row i{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:6px}
+  .legend-row b{font-weight:600}
+  .legend-row em{font-style:normal;color:var(--muted);font-size:11px}
+  .mini-bars{display:flex;gap:4px;align-items:end;height:22px;margin-top:2px}
+  .mini-bars i{flex:1;border-radius:2px 2px 0 0;display:block}
+  .app-mini{margin-top:12px;display:grid;gap:6px;position:relative;z-index:1}
+  .app-row{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid var(--border);font-size:12px}
+  .app-row img,.app-icon{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;font-size:13px;flex-shrink:0}
+  .app-row .meta{flex:1;min-width:0}
+  .app-row .meta b{display:block;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .app-row .meta s{color:var(--muted2);font-size:11px;text-decoration:none}
+  .tag{font-size:10px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;padding:3px 7px;border-radius:999px;border:1px solid}
+  .tag-green{color:var(--green);background:var(--green-bg);border-color:var(--green-border)}
+  .tag-amber{color:var(--amber);background:var(--amber-bg);border-color:var(--amber-border)}
+  /* dividers */
+  .divider{height:1px;background:var(--border);margin:0}
+  /* sections */
+  section{padding:40px 0}
+  .kicker{font-size:11px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:var(--accent);margin-bottom:8px}
+  h2{font-size:30px;line-height:1.1;letter-spacing:-0.025em;font-weight:700;margin-bottom:10px}
+  h2 + p.sub{color:var(--muted);font-size:15px;max-width:660px;margin-bottom:22px}
+  h3{font-size:15px;letter-spacing:-0.01em;font-weight:650;margin-bottom:6px}
+  .muted{color:var(--muted);font-size:13.5px;line-height:1.6}
+  /* fake cleaner problem */
+  .split{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  .compare{
+    border-radius:var(--radius-lg);border:1px solid var(--border);overflow:hidden;background:var(--surface);
+    backdrop-filter:blur(16px);
+  }
+  .compare-head{padding:14px 16px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--border)}
+  .compare-head .icon{width:32px;height:32px;border-radius:9px;display:grid;place-items:center;font-size:15px;flex-shrink:0}
+  .compare.bad .icon{background:var(--red-bg);border:1px solid var(--red-border);color:var(--red)}
+  .compare.good .icon{background:var(--green-bg);border:1px solid var(--green-border);color:var(--green)}
+  .compare.bad{border-color:rgba(255,90,90,0.18)}
+  .compare.good{border-color:rgba(108,203,95,0.18);box-shadow:0 8px 28px rgba(108,203,95,0.08)}
+  .compare ul{list-style:none;padding:12px 14px;display:grid;gap:8px}
+  .compare li{display:flex;gap:10px;font-size:13px;line-height:1.5;color:var(--muted)}
+  .compare li b{color:var(--text);font-weight:600}
+  .check{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;font-size:11px;flex-shrink:0;margin-top:1px}
+  .bad .check{background:var(--red-bg);border:1px solid var(--red-border);color:var(--red)}
+  .good .check{background:var(--green-bg);border:1px solid var(--green-border);color:var(--green)}
+  .callout{
+    margin-top:16px;display:flex;gap:12px;align-items:start;
+    background:var(--accent-bg);border:1px solid var(--accent-border);border-radius:12px;padding:14px 16px;
+  }
+  .callout .cicon{width:28px;height:28px;border-radius:8px;background:rgba(96,205,255,0.18);border:1px solid rgba(96,205,255,0.3);display:grid;place-items:center;color:var(--accent);flex-shrink:0;font-size:14px}
+  .callout p{font-size:13px;color:#cde8f6}
+  .callout p b{color:#fff}
+  /* steps */
+  .steps{position:relative;display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+  .steps::before{
+    content:"";position:absolute;top:38px;left:8%;right:8%;height:1px;
+    background:linear-gradient(90deg, transparent, var(--border2), var(--border2), transparent);
+  }
+  .step{
+    background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);
+    padding:16px;position:relative;backdrop-filter:blur(16px);
+    transition:transform .15s, border-color .15s;
+  }
+  .step:hover{transform:translateY(-2px);border-color:var(--border2)}
+  .step-num{
+    width:44px;height:44px;border-radius:12px;display:grid;place-items:center;
+    font-size:18px;margin-bottom:12px;position:relative;z-index:1;
+    border:1px solid var(--border2);background:rgba(255,255,255,0.04);
+  }
+  .step:nth-child(1) .step-num{color:var(--accent);background:var(--accent-bg);border-color:var(--accent-border)}
+  .step:nth-child(2) .step-num{color:#a78bfa;background:rgba(167,139,250,0.12);border-color:rgba(167,139,250,0.22)}
+  .step:nth-child(3) .step-num{color:var(--amber);background:var(--amber-bg);border-color:var(--amber-border)}
+  .step:nth-child(4) .step-num{color:var(--green);background:var(--green-bg);border-color:var(--green-border)}
+  .step h3{font-size:13px;letter-spacing:0.06em;text-transform:uppercase;color:var(--muted);font-weight:700;margin-bottom:4px}
+  .step strong{font-size:15px;letter-spacing:-0.01em;display:block;margin-bottom:6px}
+  .step p{font-size:13px;color:var(--muted);line-height:1.6}
+  .step .arrow{
+    position:absolute;top:38px;right:-10px;z-index:2;
+    width:20px;height:20px;border-radius:50%;background:var(--bg);border:1px solid var(--border2);
+    display:grid;place-items:center;font-size:10px;color:var(--muted2)
+  }
+  /* concepts */
+  .concepts{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  .concept{
+    background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);
+    padding:16px;backdrop-filter:blur(16px);position:relative;overflow:hidden;
+  }
+  .concept::before{content:"";position:absolute;top:0;left:0;right:0;height:1px;background:linear-gradient(90deg, transparent, rgba(255,255,255,0.08), transparent)}
+  .concept-visual{
+    height:88px;border-radius:12px;background:rgba(0,0,0,0.24);border:1px solid var(--border);
+    display:grid;place-items:center;margin-bottom:12px;position:relative;overflow:hidden;
+  }
+  /* RAM buckets visual */
+  .buckets{display:flex;gap:8px;align-items:end;height:56px}
+  .bucket{width:42px;border-radius:6px 6px 3px 3px;border:1px solid var(--border2);position:relative;display:flex;align-items:end;justify-content:center;padding-bottom:4px;font-size:10px;font-weight:700;letter-spacing:0.04em}
+  .bucket::after{content:"";position:absolute;left:3px;right:3px;bottom:3px;border-radius:3px;opacity:0.9}
+  .b1{height:52px;background:rgba(96,205,255,0.10);color:#7dd3ff}
+  .b1::after{height:72%;background:linear-gradient(180deg,#60cdff,#3a8fbf)}
+  .b2{height:52px;background:rgba(167,139,250,0.10);color:#c4b5fd}
+  .b2::after{height:45%;background:linear-gradient(180deg,#a78bfa,#7c5cf0)}
+  .b3{height:52px;background:rgba(255,255,255,0.06);color:var(--muted)}
+  .b3::after{height:88%;background:linear-gradient(180deg,#e5e7eb,#9ca3af)}
+  /* pressure gauge */
+  .pressure{position:relative;width:140px;height:72px}
+  .pressure svg{overflow:visible}
+  /* health sparkline */
+  .health-viz{display:flex;align-items:center;gap:12px;width:100%;padding:0 10px}
+  .health-viz .bar{flex:1;height:46px;display:flex;align-items:end;gap:3px}
+  .health-viz .bar i{flex:1;border-radius:2px 2px 0 0}
+  /* acrylic shelf */
+  .shelf-wrap{
+    display:grid;grid-template-columns:1.05fr 0.95fr;gap:16px;align-items:stretch;
+  }
+  .shelf-card{
+    background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);
+    padding:16px;backdrop-filter:blur(16px)
+  }
+  .shelf-visual{
+    background:rgba(0,0,0,0.22);border:1px solid var(--border);border-radius:14px;
+    padding:14px;display:grid;gap:10px;
+  }
+  .shelf{
+    border:1px dashed rgba(255,255,255,0.12);border-radius:10px;padding:10px 10px 12px;
+    background:linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01));
+    position:relative;
+  }
+  .shelf::after{
+    content:"";position:absolute;left:8px;right:8px;bottom:4px;height:4px;border-radius:999px;
+    background:linear-gradient(90deg, rgba(255,255,255,0.14), rgba(255,255,255,0.06));box-shadow:0 1px 0 rgba(255,255,255,0.06) inset;
+  }
+  .shelf-label{font-size:10px;letter-spacing:0.07em;text-transform:uppercase;font-weight:700;color:var(--muted2);margin-bottom:8px;display:flex;align-items:center;gap:6px}
+  .shelf-label i{width:7px;height:7px;border-radius:50%;display:inline-block}
+  .tiles{display:flex;gap:6px;flex-wrap:wrap}
+  .tile{
+    font-size:11px;font-weight:600;padding:6px 9px;border-radius:8px;
+    border:1px solid var(--border2);background:rgba(255,255,255,0.05);color:var(--text);
+    display:inline-flex;align-items:center;gap:6px;
+  }
+  .tile.dim{color:var(--muted);background:rgba(255,255,255,0.03)}
+  .tile small{font-weight:500;color:var(--muted2);font-size:10px}
+  .flow-arrow{display:grid;place-items:center;color:var(--muted2);font-size:12px;padding:2px 0}
+  .flow-arrow span{display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,0.04);border:1px solid var(--border);padding:4px 10px;border-radius:999px;font-size:11px;font-weight:600;letter-spacing:0.03em}
+  .checks{display:grid;gap:10px;margin-top:4px}
+  .check-row{display:flex;gap:10px;align-items:start;font-size:13px}
+  .check-row .c{width:22px;height:22px;border-radius:7px;display:grid;place-items:center;flex-shrink:0;font-size:11px;margin-top:1px}
+  .check-row .c.ok{background:var(--green-bg);border:1px solid var(--green-border);color:var(--green)}
+  .check-row .c.no{background:var(--red-bg);border:1px solid var(--red-border);color:var(--red)}
+  /* safety gate */
+  .gate-grid{display:grid;grid-template-columns:1.15fr 0.85fr;gap:16px}
+  .gate-visual{
+    background:linear-gradient(180deg, rgba(255,255,255,0.06), rgba(255,255,255,0.02));
+    border:1px solid var(--border2);border-radius:var(--radius-lg);padding:16px;
+    backdrop-filter:blur(16px);position:relative;overflow:hidden;
+  }
+  .gate-top{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+  .gate-icon{width:36px;height:36px;border-radius:10px;background:var(--amber-bg);border:1px solid var(--amber-border);display:grid;place-items:center;color:var(--amber)}
+  .gate-diagram{
+    background:rgba(0,0,0,0.24);border:1px solid var(--border);border-radius:12px;padding:12px;
+    display:grid;gap:10px;
+  }
+  .gate-step{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:10px;background:rgba(255,255,255,0.04);border:1px solid var(--border);font-size:12.5px}
+  .gate-step .n{width:24px;height:24px;border-radius:7px;display:grid;place-items:center;font-size:11px;font-weight:700;flex-shrink:0}
+  .gate-step.pass .n{background:var(--green-bg);border:1px solid var(--green-border);color:var(--green)}
+  .gate-step.fail .n{background:var(--red-bg);border:1px solid var(--red-border);color:var(--red)}
+  .gate-step.wait .n{background:var(--amber-bg);border:1px solid var(--amber-border);color:var(--amber)}
+  .gate-step b{font-weight:600}
+  .gate-step s{margin-left:auto;font-size:11px;text-decoration:none;padding:3px 7px;border-radius:999px;border:1px solid}
+  .gate-step.pass s{color:var(--green);background:var(--green-bg);border-color:var(--green-border)}
+  .gate-step.fail s{color:var(--red);background:var(--red-bg);border-color:var(--red-border)}
+  .gate-step.wait s{color:var(--amber);background:var(--amber-bg);border-color:var(--amber-border)}
+  .gate-list{display:grid;gap:12px}
+  .gate-item{
+    display:flex;gap:12px;padding:12px;border-radius:12px;background:var(--surface);border:1px solid var(--border);
+  }
+  .gate-item .gi{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;flex-shrink:0;font-size:13px;border:1px solid}
+  /* what you see */
+  .ui-mock{
+    background:linear-gradient(180deg, rgba(255,255,255,0.07), rgba(255,255,255,0.03));
+    border:1px solid var(--border2);border-radius:18px;overflow:hidden;
+    backdrop-filter:blur(20px);box-shadow:0 20px 60px rgba(0,0,0,0.45);
+  }
+  .mock-bar{
+    height:40px;display:flex;align-items:center;gap:8px;padding:0 14px;
+    border-bottom:1px solid var(--border);background:rgba(0,0,0,0.18);
+  }
+  .mock-bar i{width:10px;height:10px;border-radius:50%;display:inline-block;border:1px solid rgba(255,255,255,0.1)}
+  .mock-bar span{margin-left:auto;font-size:11px;letter-spacing:0.06em;text-transform:uppercase;font-weight:700;color:var(--muted2)}
+  .mock-body{padding:14px;display:grid;gap:14px}
+  .mock-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+  .stat{background:rgba(0,0,0,0.22);border:1px solid var(--border);border-radius:12px;padding:12px}
+  .stat label{font-size:10px;letter-spacing:0.07em;text-transform:uppercase;font-weight:700;color:var(--muted2);display:block;margin-bottom:6px}
+  .stat strong{font-size:18px;letter-spacing:-0.02em}
+  .stat small{font-size:11px;color:var(--muted)}
+  .graph{
+    height:84px;background:rgba(0,0,0,0.22);border:1px solid var(--border);border-radius:12px;
+    padding:10px 12px;position:relative;overflow:hidden;
+  }
+  .graph-head{display:flex;justify-content:space-between;font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:var(--muted2);margin-bottom:8px}
+  .graph svg{width:100%;height:48px;display:block}
+  .legend-mini{display:flex;gap:12px;font-size:11px;color:var(--muted);margin-top:6px}
+  .legend-mini i{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:4px}
+  .app-table{border:1px solid var(--border);border-radius:12px;overflow:hidden;background:rgba(0,0,0,0.18)}
+  .app-table-head{display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-bottom:1px solid var(--border);font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:var(--muted2)}
+  .app-table-head a{font-size:11px;text-transform:none;letter-spacing:0;font-weight:600}
+  .app-row2{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid rgba(255,255,255,0.04);font-size:12px}
+  .app-row2:last-child{border-bottom:none}
+  .bar-mini{flex:1;height:4px;border-radius:999px;background:rgba(255,255,255,0.08);overflow:hidden;max-width:120px}
+  .bar-mini i{display:block;height:100%;border-radius:999px}
+  /* footer */
+  footer{padding:28px 0 36px;border-top:1px solid var(--border);margin-top:8px}
+  .foot-grid{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;font-size:12px;color:var(--muted2)}
+  .foot-grid b{color:var(--muted);font-size:12px}
+  /* utils */
+  .mt8{margin-top:8px}.mt12{margin-top:12px}.mt16{margin-top:16px}
+  .badge-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  .badge{font-size:11px;font-weight:600;padding:5px 9px;border-radius:999px;background:rgba(255,255,255,0.05);border:1px solid var(--border);color:var(--muted)}
+  /* responsive */
+  @media (max-width: 960px){
+    .hero-grid{grid-template-columns:1fr}
+    .split{grid-template-columns:1fr}
+    .steps{grid-template-columns:1fr 1fr}
+    .steps::before{display:none}
+    .step .arrow{display:none}
+    .concepts{grid-template-columns:1fr}
+    .shelf-wrap{grid-template-columns:1fr}
+    .gate-grid{grid-template-columns:1fr}
+    .mock-stats{grid-template-columns:1fr 1fr 1fr}
+    h1{font-size:38px}
+  }
+  @media (max-width: 640px){
+    .top-links{display:none}
+    .steps{grid-template-columns:1fr}
+    .mock-stats{grid-template-columns:1fr}
+    h1{font-size:32px}
+    h2{font-size:24px}
+    .wrap{padding:0 16px}
+    .hero{padding:28px 0 20px}
+    section{padding:28px 0}
+    .gauge-wrap{grid-template-columns:1fr}
+    .gauge{margin:0 auto}
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 9h6v6H9z"/><path d="M9 3v2M15 3v2M9 19v2M15 19v2M3 9h2M3 15h2M19 9h2M19 15h2"/></svg>
+      </div>
+      <span>SefiRAM</span><small>How it works</small>
+    </div>
+    <nav class="top-links" aria-label="On this page">
+      <a href="#problem">The problem</a>
+      <a href="#steps">4 steps</a>
+      <a href="#concepts">Ideas</a>
+      <a href="#shelf">Shelf</a>
+      <a href="#gate">Safety</a>
+      <a href="#see">What you see</a>
+    </nav>
+  </div>
+</header>
+
+<!-- HERO -->
+<div class="hero">
+  <div class="wrap">
+    <div class="hero-grid">
+      <div>
+        <div class="pill"><span class="dot"></span> Fluent · Honest · Local-only</div>
+        <div style="height:14px"></div>
+        <div class="eyebrow">SefiRAM — RAM care that tells the truth</div>
+        <h1>Your RAM.<br><em>Finally makes<br>sense.</em></h1>
+        <p class="lead">SefiRAM watches how your memory is actually used, explains it in plain language, and only tidies up when it's truly safe — no scary numbers, no fake “boost” buttons.</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="#steps">See how it works ↓</a>
+          <a class="btn btn-ghost" href="#problem">Why not a “cleaner”?</a>
+        </div>
+        <div class="trust-row">
+          <span>✦ No jargon</span>
+          <span>✦ No fake cleanup</span>
+          <span>✦ Nothing leaves your PC</span>
+        </div>
+      </div>
+
+      <div class="hero-card" role="img" aria-label="Preview of SefiRAM dashboard with health gauge and app list">
+        <div class="card-head">
+          <b>System health</b>
+          <span class="live"><span class="dot"></span> Live</span>
+        </div>
+        <div class="gauge-wrap">
+          <div class="gauge">
+            <svg width="112" height="112" viewBox="0 0 112 112" aria-hidden="true">
+              <circle cx="56" cy="56" r="48" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="10"/>
+              <circle cx="56" cy="56" r="48" fill="none" stroke="#6ccb5f" stroke-width="10" stroke-linecap="round"
+                stroke-dasharray="301.6" stroke-dashoffset="78" />
+            </svg>
+            <div class="gauge-center">
+              <strong>74%</strong>
+              <span>Calm</span>
+            </div>
+          </div>
+          <div class="gauge-legend">
+            <div class="legend-row"><span><i style="background:var(--green)"></i><b>Comfortable</b></span><em>74%</em></div>
+            <div class="legend-row"><span><i style="background:var(--amber)"></i><b>Getting busy</b></span><em>~85%</em></div>
+            <div class="legend-row"><span><i style="background:var(--red)"></i><b>Strained</b></span><em>95%+</em></div>
+            <div class="mini-bars" aria-hidden="true">
+              <i style="height:38%;background:rgba(108,203,95,0.9)"></i>
+              <i style="height:62%;background:rgba(108,203,95,0.9)"></i>
+              <i style="height:48%;background:rgba(108,203,95,0.7)"></i>
+              <i style="height:78%;background:var(--amber)"></i>
+              <i style="height:55%;background:rgba(108,203,95,0.9)"></i>
+              <i style="height:40%;background:rgba(108,203,95,0.9)"></i>
+              <i style="height:66%;background:rgba(108,203,95,0.8)"></i>
+              <i style="height:52%;background:rgba(108,203,95,0.9)"></i>
+            </div>
+            <div style="font-size:11px;color:var(--muted2)">Pressure over last 2 minutes — lower is calmer.</div>
+          </div>
+        </div>
+        <div class="app-mini">
+          <div class="app-row">
+            <div class="app-icon" style="background:#2563eb;color:white">◈</div>
+            <div class="meta"><b>Browser — 12 tabs</b><s>Using a lot, but normal</s></div>
+            <span class="tag tag-amber">Busy</span>
+          </div>
+          <div class="app-row">
+            <div class="app-icon" style="background:#0ea5e9;color:white">✦</div>
+            <div class="meta"><b>Design app</b><s>Closed earlier — still on the shelf</s></div>
+            <span class="tag tag-green">On shelf</span>
+          </div>
+          <div class="app-row">
+            <div class="app-icon" style="background:#22c55e;color:white">▶</div>
+            <div class="meta"><b>Game launcher</b><s>Ready to open quickly</s></div>
+            <span class="tag tag-green">Ready</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="divider"></div>
+
+<!-- PROBLEM -->
+<section id="problem">
+  <div class="wrap">
+    <div class="kicker">01 — The trap to avoid</div>
+    <h2>Most “RAM cleaners” are theatre.</h2>
+    <p class="sub">They force everything out of memory to make a number look big for a second — then your PC has to reload it all, which makes things <em style="color:var(--text);font-style:normal;font-weight:600">slower</em>. SefiRAM does the opposite.</p>
+
+    <div class="split">
+      <div class="compare bad">
+        <div class="compare-head">
+          <div class="icon">✕</div>
+          <div>
+            <div style="font-weight:700;font-size:13px">Fake cleaner</div>
+            <div style="font-size:11px;color:var(--muted)">“Free 4 GB now!” button</div>
+          </div>
+        </div>
+        <ul>
+          <li><span class="check">✕</span><span><b>Empties everything</b> — even things you’re about to need again.</span></li>
+          <li><span class="check">✕</span><span><b>Fakes progress</b> — big number for 5 seconds, then stutter.</span></li>
+          <li><span class="check">✕</span><span><b>Hides the cause</b> — never shows which app is actually busy.</span></li>
+          <li><span class="check">✕</span><span><b>Runs constantly</b> — fights Windows instead of helping it.</span></li>
+        </ul>
+      </div>
+      <div class="compare good">
+        <div class="compare-head">
+          <div class="icon">✓</div>
+          <div>
+            <div style="font-weight:700;font-size:13px">SefiRAM</div>
+            <div style="font-size:11px;color:var(--muted)">Watches first, acts only if useful</div>
+          </div>
+        </div>
+        <ul>
+          <li><span class="check">✓</span><span><b>Keeps what you’re using</b> — only clears the true leftovers.</span></li>
+          <li><span class="check">✓</span><span><b>Shows the real picture</b> — pressure, health, and who’s using what.</span></li>
+          <li><span class="check">✓</span><span><b>Explains before it acts</b> — you always see why.</span></li>
+          <li><span class="check">✓</span><span><b>Asks permission</b> — with a safety gate. Nothing sneaky.</span></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="callout">
+      <div class="cicon">◐</div>
+      <p><b>Think of it like a desk:</b> a fake cleaner sweeps every paper into the bin to make the desk look empty. SefiRAM just clears the old coffee cups and filed copies on the side — your open work stays exactly where you left it.</p>
+    </div>
+  </div>
+</section>
+
+<div class="divider"></div>
+
+<!-- 4 STEPS -->
+<section id="steps">
+  <div class="wrap">
+    <div class="kicker">02 — The honest loop</div>
+    <h2>Four quiet steps. On repeat.</h2>
+    <p class="sub">SefiRAM never guesses. It goes <b style="color:var(--text)">Watch → Understand → Decide → Act &amp; Show</b> — every couple of seconds — so what you see is always true.</p>
+
+    <div class="steps">
+      <div class="step">
+        <div class="step-num">👁</div>
+        <h3>Step 1 — Watch</h3>
+        <strong>Just look. Don’t touch.</strong>
+        <p>Reads how much memory is in use, how full the “shelf” is (next section), and how hard Windows is working right now.</p>
+        <div class="arrow">→</div>
+      </div>
+      <div class="step">
+        <div class="step-num">◈</div>
+        <h3>Step 2 — Understand</h3>
+        <strong>Turn numbers into meaning.</strong>
+        <p>Is pressure low, rising, or high? Is the system calm or starting to stutter? No raw megabytes — just plain words.</p>
+        <div class="arrow">→</div>
+      </div>
+      <div class="step">
+        <div class="step-num">◆</div>
+        <h3>Step 3 — Decide</h3>
+        <strong>Should we tidy at all?</strong>
+        <p>Most of the time: no. Only when the shelf is full <em>and</em> pressure is up does it even consider a gentle tidy.</p>
+        <div class="arrow">→</div>
+      </div>
+      <div class="step">
+        <div class="step-num">✦</div>
+        <h3>Step 4 — Act &amp; Show</h3>
+        <strong>Tidy a little. Show everything.</strong>
+        <p>If it acts, it clears only safe leftovers, then updates the graph and history so you can see exactly what changed.</p>
+      </div>
+    </div>
+
+    <div class="badge-row">
+      <span class="badge">⏱ Every ~2 seconds</span>
+      <span class="badge">🔒 Read-only until step 4</span>
+      <span class="badge">↩ Every action is logged &amp; reversible</span>
+    </div>
+  </div>
+</section>
+
+<div class="divider"></div>
+
+<!-- CONCEPTS -->
+<section id="concepts">
+  <div class="wrap">
+    <div class="kicker">03 — Three simple ideas</div>
+    <h2>RAM, Pressure, and Health — in plain English.</h2>
+    <p class="sub">Forget percentages that mean nothing. These three tell you what’s actually happening and whether you need to care.</p>
+
+    <div class="concepts">
+      <!-- RAM -->
+      <div class="concept">
+        <div class="concept-visual" aria-hidden="true">
+          <div class="buckets">
+            <div class="bucket b1">IN USE</div>
+            <div class="bucket b2">SHELF</div>
+            <div class="bucket b3">FREE</div>
+          </div>
+        </div>
+        <h3>📦 RAM — your desk</h3>
+        <p class="muted"><b style="color:var(--text)">In use</b> = papers you’re writing on. <b style="color:#c4b5fd">Shelf</b> = filed copies Windows keeps “just in case.” <b style="color:var(--text)">Free</b> = empty space. A full shelf isn’t a problem — it just means Windows is being helpful.</p>
+        <div class="badge-row"><span class="badge">More shelf = faster re-opens</span></div>
+      </div>
+      <!-- Pressure -->
+      <div class="concept">
+        <div class="concept-visual" aria-hidden="true">
+          <div class="pressure">
+            <svg width="140" height="72" viewBox="0 0 140 72" fill="none">
+              <path d="M 10 68 A 60 60 0 0 1 130 68" stroke="rgba(255,255,255,0.08)" stroke-width="10" stroke-linecap="round"/>
+              <path d="M 10 68 A 60 60 0 0 1 78 11" stroke="#6ccb5f" stroke-width="10" stroke-linecap="round"/>
+              <path d="M 78 11 A 60 60 0 0 1 112 38" stroke="#ffb900" stroke-width="10" stroke-linecap="round" opacity="0.95"/>
+              <path d="M 112 38 A 60 60 0 0 1 130 68" stroke="#ff5a5a" stroke-width="10" stroke-linecap="round" opacity="0.95"/>
+              <circle cx="70" cy="68" r="3" fill="white"/>
+              <line x1="70" y1="68" x2="54" y2="22" stroke="white" stroke-width="2.2" stroke-linecap="round"/>
+              <circle cx="70" cy="68" r="6" fill="#1a1a1c" stroke="rgba(255,255,255,0.18)" stroke-width="1.2"/>
+            </svg>
+            <div style="display:flex;justify-content:space-between;font-size:9px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:var(--muted2);margin-top:2px;padding:0 6px"><span>Calm</span><span>Busy</span><span>Strained</span></div>
+          </div>
+        </div>
+        <h3>🌡 Pressure — how hard it’s working</h3>
+        <p class="muted">Not “how much is used,” but <b style="color:var(--text)">how often Windows has to scramble</b> for space. Low = calm. Rising = you’ll feel it soon. High = time to close something or let SefiRAM tidy the shelf.</p>
+        <div class="badge-row"><span class="badge" style="color:var(--green);border-color:var(--green-border);background:var(--green-bg)">Calm</span><span class="badge" style="color:var(--amber);border-color:var(--amber-border);background:var(--amber-bg)">Busy</span><span class="badge" style="color:var(--red);border-color:var(--red-border);background:var(--red-bg)">Strained</span></div>
+      </div>
+      <!-- Health -->
+      <div class="concept">
+        <div class="concept-visual" aria-hidden="true">
+          <div class="health-viz">
+            <div class="bar" aria-hidden="true">
+              <i style="height:30%;background:var(--green)"></i>
+              <i style="height:42%;background:var(--green)"></i>
+              <i style="height:35%;background:var(--green)"></i>
+              <i style="height:68%;background:var(--amber)"></i>
+              <i style="height:88%;background:var(--red)"></i>
+              <i style="height:62%;background:var(--amber)"></i>
+              <i style="height:38%;background:var(--green)"></i>
+              <i style="height:32%;background:var(--green)"></i>
+            </div>
+            <div style="text-align:center;min-width:74px">
+              <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:var(--muted2)">Health</div>
+              <div style="font-size:20px;font-weight:750;letter-spacing:-0.03em">Good → Fair</div>
+              <div style="font-size:11px;color:var(--muted)">Dips only when<br>pressure stays high</div>
+            </div>
+          </div>
+        </div>
+        <h3>♥ Health — the feeling</h3>
+        <p class="muted">Health is the <b style="color:var(--text)">experience</b> — do apps open smoothly, or do they hitch? It’s built from pressure over time, so a single spike won’t scare you.</p>
+        <div class="badge-row"><span class="badge">Steady = smooth</span><span class="badge">Dipping = you’ll notice</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="divider"></div>
+
+<!-- STANDBY SHELF -->
+<section id="shelf">
+  <div class="wrap">
+    <div class="kicker">04 — The shelf you didn’t know you had</div>
+    <h2>The Standby Shelf.</h2>
+    <p class="sub">Windows keeps recently-closed files on a “shelf” so they re-open instantly. That’s not waste — it’s speed. SefiRAM only clears this shelf, and only when it actually helps.</p>
+
+    <div class="shelf-wrap">
+      <div class="shelf-card">
+        <h3 style="font-size:15px;margin-bottom:10px">What lives where</h3>
+        <div class="shelf-visual">
+          <div class="shelf">
+            <div class="shelf-label"><i style="background:#60cdff"></i> Desk — in use right now (never touched)</div>
+            <div class="tiles">
+              <span class="tile">🌐 Browser <small>active</small></span>
+              <span class="tile">🎨 Editor <small>active</small></span>
+              <span class="tile">💬 Chat <small>active</small></span>
+            </div>
+          </div>
+          <div class="flow-arrow"><span>↓ becomes “shelf” when you close it</span></div>
+          <div class="shelf" style="border-style:solid;border-color:rgba(167,139,250,0.28);background:rgba(167,139,250,0.06)">
+            <div class="shelf-label"><i style="background:#a78bfa"></i> Shelf — standby (only this gets tidied)</div>
+            <div class="tiles">
+              <span class="tile dim">📄 Report.docx <small>closed 3m ago</small></span>
+              <span class="tile dim">🖼 Photo edits <small>closed 12m ago</small></span>
+              <span class="tile dim">🎮 Game assets <small>yesterday</small></span>
+              <span class="tile dim">📦 Installer <small>2 days ago</small></span>
+            </div>
+          </div>
+          <div class="flow-arrow"><span>↓ cleared → becomes free space</span></div>
+          <div class="shelf" style="border-color:rgba(255,255,255,0.07)">
+            <div class="shelf-label"><i style="background:var(--muted2)"></i> Free — truly empty</div>
+            <div class="tiles">
+              <span class="tile" style="border-style:dashed;color:var(--muted2)">Empty — ready for anything</span>
+            </div>
+          </div>
+        </div>
+        <p class="muted mt12" style="font-size:12px">SefiRAM <b style="color:var(--text)">never</b> touches the desk. Only the shelf. If you re-open a shelved file, Windows just pulls it back — nothing is lost.</p>
+      </div>
+
+      <div class="shelf-card">
+        <h3>When tidying actually helps</h3>
+        <div class="checks">
+          <div class="check-row"><span class="c ok">✓</span><div><b>Shelf is big</b><div class="muted" style="font-size:12px">Lots of old “just in case” copies sitting around — clearing them will actually free noticeable space.</div></div></div>
+          <div class="check-row"><span class="c ok">✓</span><div><b>Pressure is up</b><div class="muted" style="font-size:12px">Windows is starting to scramble. Freeing shelf space now prevents stutter in the next minutes.</div></div></div>
+          <div class="check-row"><span class="c no">✕</span><div><b>Shelf is tiny — skip</b><div class="muted" style="font-size:12px">Clearing 80 MB won’t help anyone. SefiRAM leaves it — faster to keep it.</div></div></div>
+          <div class="check-row"><span class="c no">✕</span><div><b>System is calm — skip</b><div class="muted" style="font-size:12px">No pressure means no benefit. Tidying would just make re-opens slower for no reason.</div></div></div>
+        </div>
+        <div class="callout" style="margin-top:14px;padding:12px 14px">
+          <div class="cicon" style="width:24px;height:24px;font-size:12px">✦</div>
+          <p style="font-size:12.5px"><b>Analogy:</b> Clearing the shelf when no one needs the desk is like tidying a filing cabinet nobody asked about — all effort, no help.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="divider"></div>
+
+<!-- SAFETY GATE -->
+<section id="gate">
+  <div class="wrap">
+    <div class="kicker">05 — Nothing happens without permission</div>
+    <h2>The Safety Gate.</h2>
+    <p class="sub">Even when tidying would help, SefiRAM walks through a checklist first. If any check fails, it stops and tells you why.</p>
+
+    <div class="gate-grid">
+      <div class="gate-visual">
+        <div class="gate-top">
+          <div class="gate-icon">🛡</div>
+          <div>
+            <div style="font-weight:700;font-size:13px">Gate — all checks must pass</div>
+            <div style="font-size:11px;color:var(--muted)">Runs in order. First failure blocks the action.</div>
+          </div>
+        </div>
+        <div class="gate-diagram">
+          <div class="gate-step pass"><span class="n">1</span><b>App is busy?</b><span>— wait</span><s>PASS</s></div>
+          <div style="text-align:center;color:var(--muted2);font-size:11px;line-height:1">↓ no — continue</div>
+          <div class="gate-step pass"><span class="n">2</span><b>On battery saver?</b><span>— wait</span><s>PASS</s></div>
+          <div style="text-align:center;color:var(--muted2);font-size:11px;line-height:1">↓ no — continue</div>
+          <div class="gate-step pass"><span class="n">3</span><b>Shelf big enough?</b><span>— skip if tiny</span><s>PASS</s></div>
+          <div style="text-align:center;color:var(--muted2);font-size:11px;line-height:1">↓ yes — continue</div>
+          <div class="gate-step wait"><span class="n">4</span><b>Cooldown over?</b><span>— not twice in a row</span><s>WAIT</s></div>
+          <div style="text-align:center;color:var(--muted2);font-size:11px;line-height:1">↓ yes — continue</div>
+          <div class="gate-step pass" style="background:rgba(108,203,95,0.08);border-color:rgba(108,203,95,0.22)"><span class="n">✓</span><b>Gentle tidy allowed</b><s style="background:var(--green);color:white;border-color:var(--green)">GO</s></div>
+          <div class="gate-step fail" style="opacity:0.9"><span class="n">✕</span><b>Any check fails</b><span>— blocked &amp; explained</span><s>BLOCKED</s></div>
+        </div>
+        <div style="font-size:11px;color:var(--muted2);text-align:center;margin-top:8px">One “no” = no action. You’ll see the reason in the log.</div>
+      </div>
+
+      <div class="gate-list">
+        <div class="gate-item">
+          <div class="gi" style="color:#60cdff;background:var(--accent-bg);border-color:var(--accent-border)">⏸</div>
+          <div><b style="font-size:13px">Won’t interrupt you</b><p class="muted" style="font-size:12.5px;margin-top:2px">If you’re in a game, call, or presentation, it waits. No background work while you’re busy.</p></div>
+        </div>
+        <div class="gate-item">
+          <div class="gi" style="color:var(--amber);background:var(--amber-bg);border-color:var(--amber-border)">🔋</div>
+          <div><b style="font-size:13px">Respects battery</b><p class="muted" style="font-size:12.5px;margin-top:2px">On battery saver it does nothing automatically. Plug in or tap “Tidy now” if you want it.</p></div>
+        </div>
+        <div class="gate-item">
+          <div class="gi" style="color:var(--green);background:var(--green-bg);border-color:var(--green-border)">◐</div>
+          <div><b style="font-size:13px">Gentle only</b><p class="muted" style="font-size:12.5px;margin-top:2px">Only the safe shelf-clear call — the same one Windows uses internally. No forced “kill everything.”</p></div>
+        </div>
+        <div class="gate-item">
+          <div class="gi" style="color:#a78bfa;background:rgba(167,139,250,0.12);border-color:rgba(167,139,250,0.22)">↩</div>
+          <div><b style="font-size:13px">Every action is shown</b><p class="muted" style="font-size:12.5px;margin-top:2px">What was cleared, how much, and why — right in the timeline. Nothing hidden.</p></div>
+        </div>
+        <div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px 14px">
+          <div style="font-size:12px;font-weight:700;letter-spacing:0.04em">You’re always in charge</div>
+          <p class="muted" style="font-size:12.5px;margin-top:4px">Auto-tidy is <b style="color:var(--text)">off by default</b>. Turn it on only if you want it. “Tidy now” always asks first.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="divider"></div>
+
+<!-- WHAT YOU SEE -->
+<section id="see">
+  <div class="wrap">
+    <div class="kicker">06 — What you’ll actually see</div>
+    <h2>Calm visuals. Plain words.</h2>
+    <p class="sub">No wall of numbers. Just: how you’re doing, what’s busy, and a timeline you can read at a glance.</p>
+
+    <div style="display:grid;grid-template-columns:1.05fr 0.95fr;gap:16px" class="see-grid">
+      <div class="ui-mock">
+        <div class="mock-bar">
+          <i style="background:#ff5f56"></i><i style="background:#ffbd2e"></i><i style="background:#27c93f"></i>
+          <span>SefiRAM — Dashboard</span>
+        </div>
+        <div class="mock-body">
+          <div class="mock-stats">
+            <div class="stat">
+              <label>Health</label>
+              <strong style="color:var(--green)">Calm</strong>
+              <small>Smooth — no stutter</small>
+            </div>
+            <div class="stat">
+              <label>Pressure</label>
+              <strong>Low</strong>
+              <small>Windows isn’t scrambling</small>
+            </div>
+            <div class="stat">
+              <label>Shelf</label>
+              <strong>1.8 GB</strong>
+              <small>Could be cleared if needed</small>
+            </div>
+          </div>
+
+          <div class="graph">
+            <div class="graph-head"><span>Pressure — last 5 minutes</span><span style="color:var(--green)">● Calm</span></div>
+            <svg viewBox="0 0 320 48" preserveAspectRatio="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#6ccb5f" stop-opacity="0.28"/>
+                  <stop offset="100%" stop-color="#6ccb5f" stop-opacity="0"/>
+                </linearGradient>
+              </defs>
+              <path d="M0 32 L32 28 L64 30 L96 18 L128 22 L160 12 L192 16 L224 10 L256 14 L288 8 L320 12 L320 48 L0 48 Z" fill="url(#g)"/>
+              <path d="M0 32 L32 28 L64 30 L96 18 L128 22 L160 12 L192 16 L224 10 L256 14 L288 8 L320 12" fill="none" stroke="#6ccb5f" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+              <circle cx="288" cy="8" r="3.5" fill="white" stroke="#6ccb5f" stroke-width="1.5"/>
+            </svg>
+            <div class="legend-mini"><span><i style="background:var(--green)"></i>Pressure</span><span style="color:var(--muted2)">Lower = calmer — spikes here mean “something got busy”</span></div>
+          </div>
+
+          <div class="app-table">
+            <div class="app-table-head"><span>What’s using memory</span><a href="#">Show all →</a></div>
+            <div class="app-row2">
+              <span style="width:28px;height:28px;border-radius:7px;background:#2563eb;display:grid;place-items:center;color:white;font-size:12px">◈</span>
+              <div style="flex:1;min-width:0"><b>Browser</b><div style="color:var(--muted);font-size:11px">12 tabs · normal for what you’re doing</div></div>
+              <div style="text-align:right"><div style="font-weight:700">2.1 GB</div><div style="font-size:10px;color:var(--muted2)">on desk</div></div>
+              <div class="bar-mini"><i style="width:68%;background:#60cdff"></i></div>
+            </div>
+            <div class="app-row2">
+              <span style="width:28px;height:28px;border-radius:7px;background:#0ea5e9;display:grid;place-items:center;color:white;font-size:12px">✦</span>
+              <div style="flex:1;min-width:0"><b>Design app</b><div style="color:var(--muted);font-size:11px">Closed — lives on the shelf</div></div>
+              <div style="text-align:right"><div style="font-weight:700">0.6 GB</div><div style="font-size:10px;color:#a78bfa">on shelf</div></div>
+              <div class="bar-mini"><i style="width:28%;background:#a78bfa"></i></div>
+            </div>
+            <div class="app-row2" style="background:rgba(108,203,95,0.06)">
+              <span style="width:28px;height:28px;border-radius:7px;background:rgba(108,203,95,0.18);border:1px solid rgba(108,203,95,0.22);display:grid;place-items:center;color:var(--green);font-size:12px">✓</span>
+              <div style="flex:1;min-width:0"><b style="color:var(--green)">Tidy — 2 min ago</b><div style="color:var(--muted);font-size:11px">Cleared 0.9 GB from shelf · pressure was “busy”</div></div>
+              <span class="tag tag-green">Logged</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:grid;gap:14px;align-content:start">
+        <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);padding:16px;backdrop-filter:blur(16px)">
+          <h3>How to read it in 5 seconds</h3>
+          <div style="display:grid;gap:10px;margin-top:10px">
+            <div style="display:flex;gap:10px"><span style="width:28px;height:28px;border-radius:8px;background:var(--green-bg);border:1px solid var(--green-border);display:grid;place-items:center;color:var(--green);flex-shrink:0">♥</span><div><b style="font-size:13px">Look at Health first</b><p class="muted" style="font-size:12.5px">If it says <b style="color:var(--green)">Calm</b> or <b style="color:var(--text)">Good</b>, you’re fine — no action needed. That’s the whole point.</p></div></div>
+            <div style="display:flex;gap:10px"><span style="width:28px;height:28px;border-radius:8px;background:var(--accent-bg);border:1px solid var(--accent-border);display:grid;place-items:center;color:var(--accent);flex-shrink:0">∼</span><div><b style="font-size:13px">Glance at the graph</b><p class="muted" style="font-size:12.5px">Flat and low = calm day. Tall spikes = something got busy. SefiRAM marks every tidy on the line.</p></div></div>
+            <div style="display:flex;gap:10px"><span style="width:28px;height:28px;border-radius:8px;background:rgba(167,139,250,0.12);border:1px solid rgba(167,139,250,0.22);display:grid;place-items:center;color:#a78bfa;flex-shrink:0">≡</span><div><b style="font-size:13px">Check the app list only if curious</b><p class="muted" style="font-size:12.5px">It’s sorted by “what matters now.” Shelf items are faded — they’re not slowing you down.</p></div></div>
+          </div>
+        </div>
+
+        <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);padding:16px;backdrop-filter:blur(16px)">
+          <h3>What SefiRAM will never do</h3>
+          <ul style="list-style:none;display:grid;gap:8px;margin-top:10px">
+            <li style="display:flex;gap:8px;font-size:13px;color:var(--muted)"><span style="color:var(--red)">✕</span><span><b style="color:var(--text)">Close your apps</b> — ever. It only clears the shelf.</span></li>
+            <li style="display:flex;gap:8px;font-size:13px;color:var(--muted)"><span style="color:var(--red)">✕</span><span><b style="color:var(--text)">Pretend to free RAM</b> — no fake “4 GB freed!” that comes right back.</span></li>
+            <li style="display:flex;gap:8px;font-size:13px;color:var(--muted)"><span style="color:var(--red)">✕</span><span><b style="color:var(--text)">Phone home</b> — everything stays on your PC. No cloud, no account.</span></li>
+            <li style="display:flex;gap:8px;font-size:13px;color:var(--muted)"><span style="color:var(--red)">✕</span><span><b style="color:var(--text)">Nag you</b> — if health is calm, it stays quiet. No scary warnings.</span></li>
+          </ul>
+        </div>
+
+        <div style="background:linear-gradient(135deg, rgba(96,205,255,0.10), rgba(167,139,250,0.10));border:1px solid rgba(96,205,255,0.18);border-radius:14px;padding:14px;display:flex;gap:12px;align-items:center">
+          <div style="width:36px;height:36px;border-radius:10px;background:var(--text);color:#0f0f10;display:grid;place-items:center;flex-shrink:0;font-size:14px">→</div>
+          <div>
+            <div style="font-weight:700;font-size:13px">Try it in the app</div>
+            <div style="font-size:12px;color:var(--muted)">Open SefiRAM and watch the pressure line move as you open and close apps. That’s the whole idea.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-grid">
+      <div>
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+          <span style="width:24px;height:24px;border-radius:7px;background:linear-gradient(135deg,#60cdff,#0078d4);display:inline-grid;place-items:center;color:white;font-size:11px">◈</span>
+          <b>SefiRAM</b> <span>— honest RAM care for Windows</span>
+        </div>
+        <div>Built with Fluent design · Acrylic, Segoe UI Variable, dark #0f0f10 · No trackers, no CDN, works offline.</div>
+      </div>
+      <div style="text-align:right">
+        <div><b>Plain-language promise:</b> if a word feels like jargon, we failed. Tell us.</div>
+        <div style="margin-top:4px">Self-contained file · inline CSS only · responsive · © SefiRAM</div>
+      </div>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>
