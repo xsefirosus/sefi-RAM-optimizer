@@ -234,19 +234,37 @@ pub fn build_body(kind: NotificationKind, facts: &NotificationFacts) -> String {
 
 // ── Delivery seam ─────────────────────────────────────────────────────────────
 
+/// Payload emitted to the frontend `notifications://toast` event plus OS toast.
+///
+/// `kind` reuses `NotificationKind`'s camelCase wire names (`highPressure`, …)
+/// so the frontend needs no second mapping. `title`/`body` mirror the OS toast
+/// verbatim — the in-app `ToastCenter` renders the same copy with interactive
+/// actions while the OS toast remains the fallback (no new plugin).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToastPayload {
+    pub kind: NotificationKind,
+    pub title: String,
+    pub body: String,
+}
+
+/// Event name the frontend `ToastCenter` listens on (alongside OS toast).
+pub const TOAST_EVENT: &str = "notifications://toast";
+
 /// Port a decided notification is rendered through. Keeps the manager
 /// testable without a Tauri runtime (decision ≠ delivery).
 pub trait NotificationSink: Send + Sync {
-    /// Render one toast with `title` / `body`. Best-effort: delivery
+    /// Render one toast with `kind` / `title` / `body`. Best-effort: delivery
     /// failures must never panic the caller (sampler thread safety).
-    fn show(&self, title: &str, body: &str);
+    fn show(&self, kind: NotificationKind, title: &str, body: &str);
 }
 
-/// Production sink rendering through `tauri-plugin-notification`.
+/// Production sink rendering through `tauri-plugin-notification` AND emitting
+/// `notifications://toast` for the in-app `ToastCenter` (Fluent acrylic stack).
 ///
 /// Requires the plugin to be initialized (`tauri_plugin_notification::init`)
-/// before use — `lib.rs` setup owns that ordering. Show failures are logged,
-/// never propagated (a lost toast must not break the sampling loop).
+/// before use — `lib.rs` setup owns that ordering. Show/emit failures are
+/// logged, never propagated (a lost toast must not break the sampling loop).
 pub struct TauriNotificationSink {
     app: tauri::AppHandle<tauri::Wry>,
 }
@@ -260,7 +278,8 @@ impl TauriNotificationSink {
 }
 
 impl NotificationSink for TauriNotificationSink {
-    fn show(&self, title: &str, body: &str) {
+    fn show(&self, kind: NotificationKind, title: &str, body: &str) {
+        use tauri::Emitter as _;
         use tauri_plugin_notification::NotificationExt;
         if let Err(err) = self
             .app
@@ -271,6 +290,15 @@ impl NotificationSink for TauriNotificationSink {
             .show()
         {
             tracing::warn!(error = %err, "failed to show notification");
+        }
+        // In-app toast — best effort; keep OS toast as fallback.
+        let payload = ToastPayload {
+            kind,
+            title: title.to_owned(),
+            body: body.to_owned(),
+        };
+        if let Err(err) = self.app.emit(TOAST_EVENT, payload) {
+            tracing::warn!(error = %err, "failed to emit toast event");
         }
     }
 }
@@ -487,7 +515,7 @@ impl NotificationManager {
         if !self.should_notify(kind, process) {
             return false;
         }
-        self.sink.show(kind.title(), &build_body(kind, facts));
+        self.sink.show(kind, kind.title(), &build_body(kind, facts));
         self.record_sent(kind, process);
         true
     }
@@ -578,7 +606,7 @@ mod tests {
     }
 
     impl NotificationSink for RecordingSink {
-        fn show(&self, title: &str, body: &str) {
+        fn show(&self, _kind: NotificationKind, title: &str, body: &str) {
             self.shown.lock().push((title.to_owned(), body.to_owned()));
         }
     }

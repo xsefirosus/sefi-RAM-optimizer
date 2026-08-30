@@ -6,6 +6,7 @@ import { DiagnosticsPage } from "./components/diagnostics/DiagnosticsPage";
 import { PANEL_IDS, ViewTabs, type ViewKey } from "./components/nav/ViewTabs";
 import { SettingsPage } from "./components/settings/SettingsPage";
 import { SimulationBanner } from "./components/SimulationBanner";
+import { ToastCenter } from "./components/notifications/ToastCenter";
 import { getSimulationMode } from "./lib/simulation";
 
 function App() {
@@ -73,6 +74,7 @@ function App() {
       {/* Global live region for memory pressure changes — always mounted so
            announcements happen from either tab (spec 28 aria-live polite) */}
       <PressureLiveRegion />
+      <ToastCenter />
       <main id="main-content" className="relative mx-auto max-w-6xl px-6 py-6" tabIndex={-1}>
         {view === "dashboard" ? (
           <div

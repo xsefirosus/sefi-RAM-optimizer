@@ -775,6 +775,67 @@ pub fn remove_exclusion(
     store.remove(&path).map_err(|err| err.to_string())
 }
 
+// ── Notifications — actionable toast seams (plan Step 7) ─────────────────────
+
+/// Parse a `NotificationKind` wire name (serde camelCase single source).
+///
+/// Trust-boundary validation: unknown strings are rejected with an honest
+/// error — the UI never guesses and the manager never silently drops.
+#[must_use]
+pub fn parse_notification_kind_wire(wire: &str) -> Result<NotificationKind, String> {
+    match wire {
+        "highPressure" => Ok(NotificationKind::HighPressure),
+        "criticalPressure" => Ok(NotificationKind::CriticalPressure),
+        "abnormalGrowth" => Ok(NotificationKind::AbnormalGrowth),
+        "optimizationDone" => Ok(NotificationKind::OptimizationDone),
+        _ => Err(format!(
+            "unknown notification kind {wire:?} — expected highPressure | criticalPressure | abnormalGrowth | optimizationDone"
+        )),
+    }
+}
+
+/// Pure core of `ignore_notification` (testable without Tauri).
+pub fn ignore_notification_wire(kind_wire: &str) -> Result<NotificationKind, String> {
+    parse_notification_kind_wire(kind_wire)
+}
+
+/// Pure core of `dont_show_again_notification`.
+pub fn dont_show_again_notification_wire(kind_wire: &str) -> Result<NotificationKind, String> {
+    parse_notification_kind_wire(kind_wire)
+}
+
+/// `ignore_notification(kind)` — user chose "[Ignore]" on an in-app toast.
+///
+/// Suppresses that TYPE for `NOTIFY_COOLDOWN_IGNORE_SECS` (1 hour, spec
+/// Section 22) across all processes. Session-scoped (see `notify.rs`).
+/// Thin wrapper over the existing `NotificationManager::set_ignore` seam.
+#[tauri::command]
+pub fn ignore_notification(
+    kind: String,
+    manager: State<'_, std::sync::Arc<crate::notify::NotificationManager>>,
+) -> Result<(), String> {
+    let parsed = parse_notification_kind_wire(&kind)?;
+    manager.set_ignore(parsed);
+    Ok(())
+}
+
+/// `dont_show_again_notification(kind)` — user chose "[Don't show again]".
+///
+/// Permanently silences `kind` ("don't show again", spec Section 22).
+/// Write-through to `notifications.json`; the file reflects the choice
+/// before this call returns. Thin wrapper over `set_dont_show_again`.
+#[tauri::command]
+pub fn dont_show_again_notification(
+    kind: String,
+    manager: State<'_, std::sync::Arc<crate::notify::NotificationManager>>,
+) -> Result<(), String> {
+    let parsed = parse_notification_kind_wire(&kind)?;
+    manager
+        .set_dont_show_again(parsed)
+        .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

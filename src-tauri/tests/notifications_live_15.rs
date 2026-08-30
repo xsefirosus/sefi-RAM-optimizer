@@ -66,7 +66,7 @@ impl RecordingSink {
     }
 }
 impl NotificationSink for RecordingSink {
-    fn show(&self, title: &str, body: &str) {
+    fn show(&self, _kind: NotificationKind, title: &str, body: &str) {
         self.shown.lock().push((title.to_owned(), body.to_owned()));
     }
 }
