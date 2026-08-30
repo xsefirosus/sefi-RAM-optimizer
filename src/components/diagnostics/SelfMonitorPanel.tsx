@@ -30,7 +30,7 @@ import { MetricCard, MetricRow } from "./MetricCard";
 const BADGE_STYLES: Record<BudgetState, string> = {
   pass: "border-emerald-500/20 bg-emerald-500/10 text-emerald-300",
   fail: "border-amber-500/30 bg-amber-500/10 text-amber-300",
-  unknown: "border-white/10 bg-white/[0.04] text-zinc-400",
+  unknown: "border-white/10 bg-white/[0.04] text-zinc-300",
 };
 
 function BudgetBadge({ state, label, testId }: { state: BudgetState; label: string; testId: string }) {
@@ -68,7 +68,7 @@ export function SelfMonitorPanel({ metrics }: Props) {
         {metrics ? (
           metrics.pid
         ) : (
-          <span className="text-zinc-400">{DASH}</span>
+          <span className="text-zinc-300">{DASH}</span>
         )}
       </MetricRow>
       <MetricRow label="Working Set" testId="self-working-set">
@@ -95,7 +95,7 @@ export function SelfMonitorPanel({ metrics }: Props) {
         {uptime != null ? (
           formatUptime(uptime)
         ) : (
-          <span className="text-zinc-400">{DASH}</span>
+          <span className="text-zinc-300">{DASH}</span>
         )}
       </MetricRow>
     </MetricCard>

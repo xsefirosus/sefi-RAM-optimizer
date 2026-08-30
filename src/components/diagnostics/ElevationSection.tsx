@@ -29,6 +29,8 @@ export function ElevationSection() {
   const [phase, setPhase] = useState<Phase>({ state: "idle" });
   const [alreadyElevated, setAlreadyElevated] = useState<boolean | null>(null);
   const cancelRef = useRef<HTMLButtonElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -47,16 +49,51 @@ export function ElevationSection() {
 
   // Cancel is the DEFAULT button: it takes focus when the dialog opens, so
   // Enter/Escape both mean "no" until the user deliberately chooses restart.
+  // Store previous focus to restore on close (AAA focus management).
   useEffect(() => {
-    if (phase.state === "confirming") cancelRef.current?.focus();
+    if (phase.state === "confirming") {
+      prevFocusRef.current = document.activeElement as HTMLElement | null;
+      cancelRef.current?.focus();
+    } else if (phase.state === "idle" && prevFocusRef.current) {
+      prevFocusRef.current.focus();
+      prevFocusRef.current = null;
+    }
   }, [phase.state]);
 
-  // Escape closes the confirm dialog (no focus trap hang — Tab cycles
-  // normally via browser; Escape is the explicit exit per WAI-ARIA dialog).
+  // Escape + focus-trap: keep Tab cycling inside dialog, Escape closes.
+  // No positive tabindex, no hang — Tab is explicitly trapped between
+  // Cancel and Confirm (the only focusable elements), wrapping.
   useEffect(() => {
     if (phase.state !== "confirming" && phase.state !== "submitting") return;
     function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setPhase({ state: "idle" });
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setPhase({ state: "idle" });
+        return;
+      }
+      if (event.key === "Tab") {
+        const dialog = dialogRef.current;
+        if (!dialog) return;
+        const focusable = Array.from(
+          dialog.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter((el) => !el.hasAttribute("disabled") && el.getAttribute("aria-hidden") !== "true");
+        if (focusable.length === 0) return;
+        const first = focusable[0]!;
+        const last = focusable[focusable.length - 1]!;
+        if (event.shiftKey) {
+          if (document.activeElement === first) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else {
+          if (document.activeElement === last) {
+            event.preventDefault();
+            first.focus();
+          }
+        }
+      }
     }
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -87,7 +124,7 @@ export function ElevationSection() {
     >
       <div className="flex items-center justify-between border-b border-white/10 px-5 py-3">
         <h2 className="text-sm font-semibold tracking-tight text-zinc-100">Privileges</h2>
-        <span className="text-xs text-zinc-400">Diagnostics &amp; settings</span>
+        <span className="text-xs text-zinc-300">Diagnostics &amp; settings</span>
       </div>
 
       <div className="space-y-3 px-5 py-4">
@@ -114,12 +151,12 @@ export function ElevationSection() {
             Restart elevated
           </button>
           {alreadyElevated === true && (
-            <span data-testid="elevated-now-note" role="status" className="text-xs text-zinc-400">
+            <span data-testid="elevated-now-note" role="status" className="text-xs text-zinc-300">
               Already running elevated — full metrics are active.
             </span>
           )}
           {phase.state === "declined" && (
-            <span data-testid="elevation-declined-note" role="status" className="text-xs text-zinc-400">
+            <span data-testid="elevation-declined-note" role="status" className="text-xs text-zinc-300">
               UAC prompt declined — still running unelevated.
             </span>
           )}
@@ -129,7 +166,7 @@ export function ElevationSection() {
             </span>
           )}
           {phase.state === "launched" && (
-            <span data-testid="elevation-launched-note" role="status" className="text-xs text-zinc-400">
+            <span data-testid="elevation-launched-note" role="status" className="text-xs text-zinc-300">
               Launching elevated instance… this window closes shortly.
             </span>
           )}
@@ -142,6 +179,7 @@ export function ElevationSection() {
           onClick={() => setPhase({ state: "idle" })}
         >
           <div
+            ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="elevation-dialog-title"
@@ -171,7 +209,7 @@ export function ElevationSection() {
               </ul>
             </div>
 
-            <p className="text-xs leading-relaxed text-zinc-400">{copy.windowsNote} {copy.closesNote}</p>
+            <p className="text-xs leading-relaxed text-zinc-300">{copy.windowsNote} {copy.closesNote}</p>
 
             <div className="flex justify-end gap-2 pt-1">
               <button

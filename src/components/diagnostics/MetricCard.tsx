@@ -19,7 +19,7 @@ export function MetricRow({
       className="flex items-baseline justify-between gap-4 border-b border-white/[0.04] py-1.5 last:border-b-0"
       data-testid={testId}
     >
-      <dt className="text-xs text-zinc-400">{label}</dt>
+      <dt className="text-xs text-zinc-300">{label}</dt>
       <dd className="text-sm font-medium tabular-nums text-zinc-100">{children}</dd>
     </div>
   );
@@ -40,7 +40,7 @@ export function MetricCard({
     >
       <h2
         id={`diagnostics-${title.toLowerCase().replace(/\s+/g, "-")}-heading`}
-        className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400"
+        className="mb-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-200"
       >
         {title}
       </h2>

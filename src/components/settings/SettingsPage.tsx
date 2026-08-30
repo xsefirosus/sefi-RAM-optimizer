@@ -85,7 +85,7 @@ export function SettingsPage({ simulationEnabled, onSimulationEnabledChange }: S
       <div className="space-y-6" aria-busy="true" aria-live="polite">
         <div>
           <h2 className="text-lg font-semibold tracking-tight">Settings</h2>
-          <p className="mt-1 text-xs text-zinc-400">Loading preferences…</p>
+          <p className="mt-1 text-xs text-zinc-300">Loading preferences…</p>
         </div>
         <div className="animate-pulse space-y-4">
           <div className="h-32 rounded-xl bg-white/[0.04]" />
@@ -101,7 +101,7 @@ export function SettingsPage({ simulationEnabled, onSimulationEnabledChange }: S
       <div className="space-y-6">
         <div>
           <h2 className="text-lg font-semibold tracking-tight">Settings</h2>
-          <p className="mt-1 text-xs text-zinc-400">General, monitoring, smart optimization, notifications, and advanced.</p>
+          <p className="mt-1 text-xs text-zinc-300">General, monitoring, smart optimization, notifications, and advanced.</p>
         </div>
         <div role="alert" className="rounded-xl border border-red-500/20 bg-red-500/10 px-4 py-3 text-sm text-red-300">
           Could not load settings: {error}
@@ -122,7 +122,7 @@ export function SettingsPage({ simulationEnabled, onSimulationEnabledChange }: S
       <div className="space-y-6">
         <div>
           <h2 className="text-lg font-semibold tracking-tight">Settings</h2>
-          <p className="mt-1 text-xs text-zinc-400">No settings available.</p>
+          <p className="mt-1 text-xs text-zinc-300">No settings available.</p>
         </div>
       </div>
     );
@@ -132,7 +132,7 @@ export function SettingsPage({ simulationEnabled, onSimulationEnabledChange }: S
     <div className="space-y-6">
       <div>
         <h2 className="text-lg font-semibold tracking-tight">Settings</h2>
-        <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+        <p className="mt-1 text-xs leading-relaxed text-zinc-300">
           General, monitoring, smart optimization, notifications, and advanced options. Changes save
           immediately and are clamped to the validated ranges on the backend.
         </p>
@@ -160,7 +160,7 @@ export function SettingsPage({ simulationEnabled, onSimulationEnabledChange }: S
         />
       </div>
 
-      <p className="text-center text-xs text-zinc-500">Values are clamped and persisted — invalid inputs snap to the nearest valid tier.</p>
+      <p className="text-center text-xs text-zinc-300">Values are clamped and persisted — invalid inputs snap to the nearest valid tier.</p>
     </div>
   );
 }

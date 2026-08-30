@@ -128,7 +128,7 @@ describe("OptimizeResult", () => {
     const { getByText } = render(<OptimizeResult report={fixtureReport()} />);
 
     const reverted = getByText("Reverted within 30 s");
-    expect(reverted.className).toContain("text-zinc-400");
+    expect(reverted.className).toContain("text-zinc-300");
     expect(reverted.className.toLowerCase()).toContain("border-white/10");
 
     const sustained = getByText("Sustained 340.0 MB");

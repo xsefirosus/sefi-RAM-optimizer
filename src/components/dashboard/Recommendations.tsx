@@ -95,7 +95,7 @@ export function Recommendations({ health, growthEntries, growthFlagged }: Props)
     return (
       <div
         data-testid="recommendations-loading"
-        className="rounded-lg border border-white/5 bg-white/[0.03] px-4 py-3 text-sm text-zinc-400"
+        className="rounded-lg border border-white/5 bg-white/[0.03] px-4 py-3 text-sm text-zinc-300"
       >
         Checking memory health…
       </div>
@@ -109,12 +109,12 @@ export function Recommendations({ health, growthEntries, growthFlagged }: Props)
     return (
       <div
         data-testid="recommendations-good"
-        className="rounded-lg border border-white/10 bg-white/[0.04] px-4 py-3 text-sm text-zinc-400"
+        className="rounded-lg border border-white/10 bg-white/[0.04] px-4 py-3 text-sm text-zinc-300"
         role="status"
         aria-live="polite"
       >
         <span className="font-medium text-zinc-300">Memory health is Good</span>
-        <span className="text-zinc-400"> — no action needed.</span>
+        <span className="text-zinc-300"> — no action needed.</span>
       </div>
     );
   }

@@ -62,7 +62,7 @@ export function CardTitle({
   return (
     <h2
       className={[
-        "text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400",
+        "text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-200",
         className,
       ]
         .filter(Boolean)

@@ -3,7 +3,7 @@
  *
  * Fluent acrylic/dark: `bg-white/[0.06]` + `backdrop-blur-xl` + `border-white/10`
  * + `inset 0 1px 0 rgba(255,255,255,0.06)` + `rounded-xl`. Colors: zinc-100 primary,
- * zinc-400 muted, sky-500 accent, `aria-live` handled by parent `ToastCenter`.
+ * zinc-300 muted (AAA 10:1 on #0f0f10, was zinc-400 6.8:1), sky-500 accent with zinc-950 text (12.6:1), `aria-live` handled by parent `ToastCenter`.
  *
  * Actions (all real, no placeholders):
  * - [Optimize Now] → runManualOptimization() (strength: primary)
@@ -110,7 +110,7 @@ export function ToastItem({ toast, onDismiss }: ToastItemProps) {
             aria-label="Dismiss notification"
             data-testid={`toast-dismiss-${toast.id}`}
             onClick={() => onDismiss(toast.id)}
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-zinc-400 hover:bg-white/10 hover:text-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#18181b]"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#18181b]"
           >
             <span aria-hidden>×</span>
           </button>
@@ -123,7 +123,7 @@ export function ToastItem({ toast, onDismiss }: ToastItemProps) {
               data-testid={`toast-optimize-${toast.id}`}
               onClick={handleOptimize}
               disabled={busy !== null}
-              className="inline-flex items-center justify-center rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-white shadow-[0_2px_10px_rgba(14,165,233,0.30)] hover:bg-sky-400 disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#18181b]"
+              className="inline-flex items-center justify-center rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 shadow-[0_2px_10px_rgba(14,165,233,0.30)] hover:bg-sky-400 disabled:bg-zinc-600 disabled:text-zinc-300 disabled:shadow-none disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 focus-visible:ring-offset-2 focus-visible:ring-offset-[#18181b]"
             >
               {busy === "optimize" ? "Optimizing…" : "Optimize Now"}
             </button>

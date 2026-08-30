@@ -193,7 +193,7 @@ export function ExclusionsManager({ initialEntries }: ExclusionsManagerProps) {
           <h3 id="exclusions-heading" className="text-sm font-semibold tracking-tight text-zinc-100">
             Exclusions
           </h3>
-          <p className="mt-1 text-xs text-zinc-400">Loading exclusions…</p>
+          <p className="mt-1 text-xs text-zinc-300">Loading exclusions…</p>
           <div className="mt-4 animate-pulse space-y-2">
             <div className="h-10 rounded-lg bg-white/[0.04]" />
             <div className="h-10 rounded-lg bg-white/[0.04]" />
@@ -241,7 +241,7 @@ export function ExclusionsManager({ initialEntries }: ExclusionsManagerProps) {
         <h3 id="exclusions-heading" className="text-sm font-semibold tracking-tight text-zinc-100">
           Exclusions
         </h3>
-        <p className="mt-1 max-w-xl text-xs leading-relaxed text-zinc-400">
+        <p className="mt-1 max-w-xl text-xs leading-relaxed text-zinc-300">
           Control which processes are never optimized. Managed by full executable path — enforcement lives in the
           SafetyManager gate (spec Section 19); this UI only edits the list.
         </p>
@@ -261,7 +261,7 @@ export function ExclusionsManager({ initialEntries }: ExclusionsManagerProps) {
         {/* Add / Edit form */}
         <div className="mt-4 rounded-lg border border-white/10 bg-white/[0.02] p-4">
           <h4 className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-300">Add or update</h4>
-          <p className="mt-1 text-xs text-zinc-500">
+          <p className="mt-1 text-xs text-zinc-300">
             Enter a full executable path and choose a mode. Adding the same path with different casing overwrites the
             existing row.
           </p>
@@ -288,7 +288,7 @@ export function ExclusionsManager({ initialEntries }: ExclusionsManagerProps) {
                 }}
                 className="mt-1 w-full rounded-lg border border-white/10 bg-white/[0.06] px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 backdrop-blur focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:opacity-50"
               />
-              <p className="mt-1 text-[11px] text-zinc-500">Trimmed before save; blank paths are rejected at the trust boundary.</p>
+              <p className="mt-1 text-[11px] text-zinc-300">Trimmed before save; blank paths are rejected at the trust boundary.</p>
             </div>
             <div className="sm:w-48">
               <label htmlFor="exclusions-add-mode" className="block text-xs font-medium text-zinc-200">
@@ -321,7 +321,7 @@ export function ExclusionsManager({ initialEntries }: ExclusionsManagerProps) {
               {saving ? "Saving…" : "Add / Update"}
             </button>
           </div>
-          <p className="mt-2 text-xs text-zinc-500">
+          <p className="mt-2 text-xs text-zinc-300">
             Modes: <span className="text-zinc-300">Never Optimize</span> blocks trimming everywhere;{" "}
             <span className="text-zinc-300">Always When Idle</span> allows trimming only while idle;{" "}
             <span className="text-zinc-300">Ignore</span> hides from lists but still blocks.
@@ -343,7 +343,7 @@ export function ExclusionsManager({ initialEntries }: ExclusionsManagerProps) {
               className="w-full rounded-lg border border-white/10 bg-white/[0.06] px-3 py-2 text-sm text-zinc-100 placeholder:text-zinc-500 backdrop-blur focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 sm:max-w-xs"
             />
           </label>
-          <p className="text-xs tabular-nums text-zinc-400" aria-live="polite">
+          <p className="text-xs tabular-nums text-zinc-300" aria-live="polite">
             {entries && entries.length > 0 ? (
               filter.trim() ? (
                 <>
@@ -376,15 +376,15 @@ export function ExclusionsManager({ initialEntries }: ExclusionsManagerProps) {
             className="mt-4 rounded-lg border border-white/10 bg-white/[0.02] px-4 py-8 text-center"
           >
             <p className="text-sm font-medium text-zinc-200">No exclusions yet</p>
-            <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-zinc-400">
+            <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-zinc-300">
               Add a full executable path above (e.g. <code className="rounded bg-white/10 px-1">C:\Program Files\CoolApp\app.exe</code>) and
               choose how it should be handled. <em>Never Optimize</em> and <em>Ignore</em> both block trimming — they differ only in list
               visibility. <em>Always When Idle</em> never blocks at the gate; idleness is decided by the ranking layer.
             </p>
-            <p className="mt-3 text-xs text-zinc-500">Exclusions are stored path-keyed and enforced inside SafetyManager — this UI never gates.</p>
+            <p className="mt-3 text-xs text-zinc-300">Exclusions are stored path-keyed and enforced inside SafetyManager — this UI never gates.</p>
           </div>
         ) : filtered.length === 0 ? (
-          <div className="mt-4 rounded-lg border border-white/10 bg-white/[0.02] px-4 py-6 text-center text-sm text-zinc-400" data-testid="exclusions-empty-filter">
+          <div className="mt-4 rounded-lg border border-white/10 bg-white/[0.02] px-4 py-6 text-center text-sm text-zinc-300" data-testid="exclusions-empty-filter">
             No exclusions match “{filter}”.
           </div>
         ) : (
@@ -397,7 +397,7 @@ export function ExclusionsManager({ initialEntries }: ExclusionsManagerProps) {
             className="mt-4 overflow-hidden rounded-lg border border-white/10 bg-white/[0.02]"
           >
             {/* Header row */}
-            <div role="row" className="grid grid-cols-[1fr_160px_96px] gap-2 border-b border-white/10 bg-white/[0.03] px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
+            <div role="row" className="grid grid-cols-[1fr_160px_96px] gap-2 border-b border-white/10 bg-white/[0.03] px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-200">
               <div role="columnheader">Path • folded key</div>
               <div role="columnheader">Mode</div>
               <div role="columnheader" className="text-right">Action</div>
@@ -416,7 +416,7 @@ export function ExclusionsManager({ initialEntries }: ExclusionsManagerProps) {
                   <div className="truncate text-sm font-medium text-zinc-100" title={entry.path}>
                     {entry.path}
                   </div>
-                  <div className="mt-0.5 truncate font-mono text-[11px] text-zinc-500" title={entry.foldedKey}>
+                  <div className="mt-0.5 truncate font-mono text-[11px] text-zinc-300" title={entry.foldedKey}>
                     key: {entry.foldedKey}
                   </div>
                 </div>
@@ -439,7 +439,7 @@ export function ExclusionsManager({ initialEntries }: ExclusionsManagerProps) {
                       </option>
                     ))}
                   </select>
-                  <div className="mt-1 text-[11px] text-zinc-500">{modeLabel(entry.mode)}</div>
+                  <div className="mt-1 text-[11px] text-zinc-300">{modeLabel(entry.mode)}</div>
                 </div>
                 <div role="gridcell" className="text-right">
                   <button
@@ -458,7 +458,7 @@ export function ExclusionsManager({ initialEntries }: ExclusionsManagerProps) {
           </div>
         )}
 
-        <p className="mt-3 text-center text-xs text-zinc-500">Gate enforcement stays in SafetyManager — the list only controls visibility and blocking modes.</p>
+        <p className="mt-3 text-center text-xs text-zinc-300">Gate enforcement stays in SafetyManager — the list only controls visibility and blocking modes.</p>
       </div>
     </section>
   );

@@ -32,12 +32,12 @@ export function AdvancedSection({ simulationEnabled, onSimulationEnabledChange }
           <h3 id="advanced-section-heading" className="text-sm font-semibold tracking-tight text-zinc-100">
             Advanced
           </h3>
-          <p className="mt-1 text-xs leading-relaxed text-zinc-400">Diagnostics and developer options.</p>
+          <p className="mt-1 text-xs leading-relaxed text-zinc-300">Diagnostics and developer options.</p>
         </div>
 
         <div className="rounded-lg border border-white/10 bg-white/[0.03] p-4">
           <h4 className="text-sm font-medium text-zinc-200">Export diagnostics</h4>
-          <p className="mt-1 max-w-md text-xs leading-relaxed text-zinc-400">
+          <p className="mt-1 max-w-md text-xs leading-relaxed text-zinc-300">
             Save a redacted diagnostics snapshot for support. This is a local-only export — no data leaves your
             machine until you share it. (Coming soon — placeholder affordance for step 5 wiring.)
           </p>
@@ -51,12 +51,12 @@ export function AdvancedSection({ simulationEnabled, onSimulationEnabledChange }
           >
             Export diagnostics
           </button>
-          <p className="mt-2 text-[11px] text-zinc-500">Placeholder — no filesystem access in this slice (spec §23).</p>
+          <p className="mt-2 text-[11px] text-zinc-300">Placeholder — no filesystem access in this slice (spec §23).</p>
         </div>
 
         <div>
           <h4 className="text-sm font-medium text-zinc-200">Simulation</h4>
-          <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+          <p className="mt-1 text-xs leading-relaxed text-zinc-300">
             Developer toggle for synthetic fixtures — banner is sticky backdrop-blur amber-400/10 when active.
           </p>
           <div className="mt-3">

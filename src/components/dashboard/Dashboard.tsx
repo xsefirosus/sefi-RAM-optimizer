@@ -150,7 +150,7 @@ export function Dashboard() {
         </button>
 
         {(manualBusy || smartBusy) && (
-          <p className="text-xs text-zinc-400">Trimming and measuring (T+30 s window)…</p>
+          <p className="text-xs text-zinc-300">Trimming and measuring (T+30 s window)…</p>
         )}
         {optimize.state === "failed" && (
           <p role="alert" className="text-xs text-red-300">
@@ -163,19 +163,19 @@ export function Dashboard() {
           </p>
         )}
         {optimize.state === "done" && optimize.outcome.kind === "busy" && (
-          <p role="status" data-testid="busy-note" className="text-xs text-zinc-400">
+          <p role="status" data-testid="busy-note" className="text-xs text-zinc-300">
             Next optimization available in {optimize.outcome.retryAfterSecs}s
             ({optimize.outcome.reason.toLowerCase().replace(/_/g, " ")}).
           </p>
         )}
         {smart.state === "done" && smart.outcome.kind === "busy" && (
-          <p role="status" data-testid="smart-busy-note" className="text-xs text-zinc-400">
+          <p role="status" data-testid="smart-busy-note" className="text-xs text-zinc-300">
             Next Smart Optimize available in {smart.outcome.retryAfterSecs}s
             ({smart.outcome.reason.toLowerCase().replace(/_/g, " ")}).
           </p>
         )}
         {smart.state === "done" && smart.outcome.kind === "notTriggered" && (
-          <p role="status" data-testid="smart-not-triggered-note" className="text-xs text-zinc-400">
+          <p role="status" data-testid="smart-not-triggered-note" className="text-xs text-zinc-300">
             Smart Optimize not triggered — pressure is {smart.outcome.current} (needs sustained{" "}
             {smart.outcome.needed} for {smart.outcome.requiredSecs}s, currently {smart.outcome.sustainedSecs}
             s).

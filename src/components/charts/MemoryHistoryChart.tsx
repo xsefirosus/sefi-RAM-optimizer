@@ -42,7 +42,7 @@ export function MemoryHistoryChart() {
       <div className="pointer-events-none absolute inset-0 rounded-xl bg-gradient-to-b from-white/[0.07] to-transparent" aria-hidden />
       <div className="relative">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-[11px] font-semibold tracking-[0.14em] text-zinc-400 uppercase">
+          <h2 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-200">
             Memory history
           </h2>
           <div className="flex flex-wrap items-center gap-2">
@@ -67,7 +67,7 @@ export function MemoryHistoryChart() {
           Time-series chart with three series: RAM used, available, and commit, spanning the selected time range. Values update at 1 Hz.
         </p>
 
-        <p className="mt-2 text-xs text-zinc-400" aria-live="polite">
+        <p className="mt-2 text-xs text-zinc-300" aria-live="polite">
           {loading && !error
             ? "Loading history…"
             : points !== null && points.length === 0

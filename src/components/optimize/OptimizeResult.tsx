@@ -33,9 +33,9 @@ function ReadingRow({ label, before, after }: {
 }) {
   return (
     <div className="flex items-baseline justify-between gap-4 border-b border-white/5 py-2 last:border-b-0">
-      <dt className="text-sm text-zinc-400">{label}</dt>
+      <dt className="text-sm text-zinc-300">{label}</dt>
       <dd className="text-sm font-medium tabular-nums">
-        {before} <span aria-hidden className="text-zinc-400">→</span>{" "}
+        {before} <span aria-hidden className="text-zinc-300">→</span>{" "}
         <span className="text-zinc-100">{after}</span>
       </dd>
     </div>
@@ -109,7 +109,7 @@ export function OptimizeResult({
 
       <div className="mt-4 grid grid-cols-2 gap-3">
         <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
-          <p className="text-xs uppercase tracking-wide text-zinc-400">Processes Optimized</p>
+          <p className="text-xs uppercase tracking-wide text-zinc-300">Processes Optimized</p>
           <p className="mt-1 text-xl font-semibold tabular-nums" data-testid="optimized-count">
             {report.optimizedCount}
           </p>
@@ -120,7 +120,7 @@ export function OptimizeResult({
           )}
         </div>
         <div className="rounded-lg border border-white/10 bg-white/[0.02] p-3">
-          <p className="text-xs uppercase tracking-wide text-zinc-400">Processes Skipped</p>
+          <p className="text-xs uppercase tracking-wide text-zinc-300">Processes Skipped</p>
           <p className="mt-1 text-xl font-semibold tabular-nums" data-testid="skipped-count">
             {report.skipped.length}
           </p>
@@ -157,9 +157,9 @@ export function OptimizeResult({
               >
                 <p className="text-sm">
                   <span className="font-medium">{skip.name || `PID ${skip.pid}`}</span>{" "}
-                  <span className="text-zinc-400">· PID {skip.pid}</span>
+                  <span className="text-zinc-300">· PID {skip.pid}</span>
                 </p>
-                <p className="text-xs text-zinc-400">
+                <p className="text-xs text-zinc-300">
                   <span className="font-mono uppercase text-zinc-300">{skip.reason}</span>{" "}
                   — {skip.detail}
                 </p>
@@ -180,14 +180,14 @@ export function OptimizeResult({
             >
               <span className="truncate text-sm">
                 {row.name || `PID ${row.pid}`}
-                <span className="ml-2 text-zinc-400">· PID {row.pid}</span>
+                <span className="ml-2 text-zinc-300">· PID {row.pid}</span>
               </span>
               {row.outcome === "SUSTAINED" ? (
                 <span className="shrink-0 rounded-full border border-sky-500/20 bg-sky-500/10 px-2.5 py-0.5 text-xs font-medium text-sky-300">
                   Sustained {formatBytes(row.recoveredBytes)}
                 </span>
               ) : (
-                <span className="shrink-0 rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-xs font-medium text-zinc-400">
+                <span className="shrink-0 rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-xs font-medium text-zinc-300">
                   Reverted within 30 s
                 </span>
               )}

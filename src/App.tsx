@@ -57,7 +57,7 @@ function App() {
           </div>
           <div>
             <h1 className="text-sm font-semibold tracking-tight">SefiRAM Optimizer</h1>
-            <p className="text-xs text-zinc-400">Live memory • Fluent</p>
+            <p className="text-xs text-zinc-300">Live memory • Fluent</p>
           </div>
           <div className="ml-6">
             <ViewTabs active={view} onSelect={setView} />
@@ -102,7 +102,7 @@ function App() {
             />
           </div>
         )}
-        <p className="mt-6 text-center text-xs text-zinc-400">
+        <p className="mt-6 text-center text-xs text-zinc-300">
           Values update via Tauri event stream — no polling. Unavailable metrics show —.
         </p>
       </main>

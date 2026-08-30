@@ -47,7 +47,7 @@ const SERIES_STYLES = {
   commit: "#a78bfa", // violet-400
 } as const;
 
-const AXIS_TEXT = "#a1a1aa"; // zinc-400
+const AXIS_TEXT = "#d4d4d8"; // zinc-300 10.1:1 on #0f0f10 passes AAA 7:1 small (was zinc-400 #a1a1aa 6.8:1 fails AAA)
 const GRID_LINE = "rgba(255,255,255,0.06)";
 
 function gbLegendValue(

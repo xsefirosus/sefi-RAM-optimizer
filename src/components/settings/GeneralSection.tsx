@@ -26,13 +26,13 @@ export function GeneralSection({ settings, onPatch, disabled }: Props) {
         <h3 id="general-heading" className="text-sm font-semibold tracking-tight text-zinc-100">
           General
         </h3>
-        <p className="mt-1 text-xs leading-relaxed text-zinc-400">Startup and appearance.</p>
+        <p className="mt-1 text-xs leading-relaxed text-zinc-300">Startup and appearance.</p>
 
         <div className="mt-4 space-y-4">
           <label className="flex cursor-pointer items-start justify-between gap-4 rounded-lg border border-white/10 bg-white/[0.02] px-4 py-3 transition hover:bg-white/[0.04] has-[input:focus-visible]:outline has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-sky-400 has-[input:focus-visible]:outline-offset-2">
             <span>
               <span className="block text-sm font-medium text-zinc-100">Start with Windows</span>
-              <span className="mt-0.5 block max-w-sm text-xs leading-relaxed text-zinc-400">
+              <span className="mt-0.5 block max-w-sm text-xs leading-relaxed text-zinc-300">
                 Launch SefiRAM when Windows starts (writes HKCU run key when enabled).
               </span>
             </span>
@@ -51,7 +51,7 @@ export function GeneralSection({ settings, onPatch, disabled }: Props) {
           <label className="flex cursor-pointer items-start justify-between gap-4 rounded-lg border border-white/10 bg-white/[0.02] px-4 py-3 transition hover:bg-white/[0.04] has-[input:focus-visible]:outline has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-sky-400 has-[input:focus-visible]:outline-offset-2">
             <span>
               <span className="block text-sm font-medium text-zinc-100">Minimize to tray</span>
-              <span className="mt-0.5 block max-w-sm text-xs leading-relaxed text-zinc-400">
+              <span className="mt-0.5 block max-w-sm text-xs leading-relaxed text-zinc-300">
                 Keep running in the tray when the window is closed.
               </span>
             </span>
@@ -71,7 +71,7 @@ export function GeneralSection({ settings, onPatch, disabled }: Props) {
             <label htmlFor="theme-select" className="block text-sm font-medium text-zinc-200">
               Theme
             </label>
-            <p className="mt-1 text-xs text-zinc-400">Follow system, or force dark / light.</p>
+            <p className="mt-1 text-xs text-zinc-300">Follow system, or force dark / light.</p>
             <select
               id="theme-select"
               value={settings.theme}

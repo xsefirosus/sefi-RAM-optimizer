@@ -25,12 +25,12 @@ function Tile({
       {/* Fluent mica highlight */}
       <div className="pointer-events-none absolute inset-0 rounded-xl bg-gradient-to-b from-white/[0.07] to-transparent" aria-hidden />
       <div className="relative">
-        <div className="text-[11px] font-semibold tracking-[0.14em] text-zinc-400 uppercase">{label}</div>
+        <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-200">{label}</div>
         <div className="mt-2 flex items-baseline gap-2">
           <span className="text-[22px] font-semibold tracking-tight text-zinc-50 tabular-nums">{gb}</span>
-          <span className="text-[13px] font-medium text-zinc-400 tabular-nums">{percent}</span>
+          <span className="text-[13px] font-medium text-zinc-300 tabular-nums">{percent}</span>
         </div>
-        {sublabel ? <div className="mt-1 text-xs text-zinc-400">{sublabel}</div> : null}
+        {sublabel ? <div className="mt-1 text-xs text-zinc-300">{sublabel}</div> : null}
       </div>
     </div>
   );

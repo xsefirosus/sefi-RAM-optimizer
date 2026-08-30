@@ -33,7 +33,7 @@ export function SmartOptimizationSection({ settings, onPatch, disabled }: Props)
         <h3 id="smart-heading" className="text-sm font-semibold tracking-tight text-zinc-100">
           Smart Optimization
         </h3>
-        <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+        <p className="mt-1 text-xs leading-relaxed text-zinc-300">
           Automatic trimming when sustained pressure is detected. All thresholds clamp to
           the ranges validated against engine tuning.
         </p>
@@ -42,7 +42,7 @@ export function SmartOptimizationSection({ settings, onPatch, disabled }: Props)
           <label className="flex cursor-pointer items-center justify-between gap-4 rounded-lg border border-white/10 bg-white/[0.02] px-4 py-3 transition hover:bg-white/[0.04] has-[input:focus-visible]:outline has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-sky-400 has-[input:focus-visible]:outline-offset-2">
             <span>
               <span className="block text-sm font-medium text-zinc-100">Enable Smart Optimization</span>
-              <span className="mt-0.5 block text-xs text-zinc-400">Run automatically when pressure stays high.</span>
+              <span className="mt-0.5 block text-xs text-zinc-300">Run automatically when pressure stays high.</span>
             </span>
             <input
               type="checkbox"
@@ -76,7 +76,7 @@ export function SmartOptimizationSection({ settings, onPatch, disabled }: Props)
                 }}
                 className="mt-1.5 w-full rounded-lg border border-white/10 bg-white/[0.06] px-3 py-2 text-sm tabular-nums text-zinc-100 placeholder:text-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:opacity-50"
               />
-              <p className="mt-1 text-[11px] text-zinc-500">
+              <p className="mt-1 text-[11px] text-zinc-300">
                 {SMART_MIN_IDLE_MIN_SECS}–{SMART_MIN_IDLE_MAX_SECS}s
               </p>
             </div>
@@ -100,7 +100,7 @@ export function SmartOptimizationSection({ settings, onPatch, disabled }: Props)
                 }}
                 className="mt-1.5 w-full rounded-lg border border-white/10 bg-white/[0.06] px-3 py-2 text-sm tabular-nums text-zinc-100 placeholder:text-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:opacity-50"
               />
-              <p className="mt-1 text-[11px] text-zinc-500">
+              <p className="mt-1 text-[11px] text-zinc-300">
                 {SMART_MEMORY_THRESHOLD_MIN_MB}–{SMART_MEMORY_THRESHOLD_MAX_MB} MB
               </p>
             </div>
@@ -124,7 +124,7 @@ export function SmartOptimizationSection({ settings, onPatch, disabled }: Props)
                 }}
                 className="mt-1.5 w-full rounded-lg border border-white/10 bg-white/[0.06] px-3 py-2 text-sm tabular-nums text-zinc-100 placeholder:text-zinc-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 disabled:opacity-50"
               />
-              <p className="mt-1 text-[11px] text-zinc-500">
+              <p className="mt-1 text-[11px] text-zinc-300">
                 {SMART_COOLDOWN_MIN_SECS}–{SMART_COOLDOWN_MAX_SECS}s
               </p>
             </div>

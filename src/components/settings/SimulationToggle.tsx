@@ -109,7 +109,7 @@ export function SimulationToggle({ controlledEnabled, onEnabledChange }: Simulat
 
   if (loading || scenariosLoading) {
     return (
-      <p className="text-xs text-zinc-400" aria-live="polite" aria-busy="true">
+      <p className="text-xs text-zinc-300" aria-live="polite" aria-busy="true">
         Loading simulation mode…
       </p>
     );
@@ -123,7 +123,7 @@ export function SimulationToggle({ controlledEnabled, onEnabledChange }: Simulat
       <div className="flex items-center justify-between gap-4">
         <div>
           <h3 className="text-sm font-semibold text-zinc-100">Simulation mode</h3>
-          <p className="mt-1 max-w-md text-xs leading-relaxed text-zinc-400">
+          <p className="mt-1 max-w-md text-xs leading-relaxed text-zinc-300">
             Use synthetic data from declarative JSON fixtures (spec Section 26) for testing and demos. When
             enabled a persistent banner appears and all metrics come from{" "}
             <code className="rounded bg-white/10 px-1">MockProvider</code>. Not available in release builds
@@ -135,13 +135,13 @@ export function SimulationToggle({ controlledEnabled, onEnabledChange }: Simulat
             </p>
           ) : null}
           {!isFeatureAbsent && scenarios && scenarios.length > 0 ? (
-            <p className="mt-2 text-xs text-zinc-500" aria-live="polite">
+            <p className="mt-2 text-xs text-zinc-300" aria-live="polite">
               {scenarios.length} scenario{scenarios.length === 1 ? "" : "s"} available
               <span className="sr-only">: {scenarios.join(", ")}</span>
             </p>
           ) : null}
           {isFeatureAbsent && !scenariosLoading ? (
-            <p className="mt-1 text-xs text-zinc-500">No simulation scenarios — catalogue empty.</p>
+            <p className="mt-1 text-xs text-zinc-300">No simulation scenarios — catalogue empty.</p>
           ) : null}
         </div>
         <label className="inline-flex cursor-pointer items-center gap-2">

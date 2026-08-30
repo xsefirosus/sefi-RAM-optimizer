@@ -22,7 +22,7 @@ const variantCls: Record<Variant, string> = {
   success: "border-emerald-500/20 bg-emerald-500/10 text-emerald-300",
   warning: "border-amber-500/20 bg-amber-500/10 text-amber-200",
   danger: "border-red-500/20 bg-red-500/10 text-red-300",
-  info: "border-white/10 bg-white/[0.04] text-zinc-400",
+  info: "border-white/10 bg-white/[0.04] text-zinc-300",
   sky: "border-sky-500/20 bg-sky-500/10 text-sky-300",
 };
 

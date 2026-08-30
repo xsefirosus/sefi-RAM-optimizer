@@ -32,9 +32,9 @@ export function UnavailableMetric() {
     <span
       data-testid="unavailable-metric"
       title={UNAVAILABLE_METRIC_TOOLTIP}
-      className="cursor-help whitespace-nowrap text-zinc-400"
+      className="cursor-help whitespace-nowrap text-zinc-300"
     >
-      {DASH} <span aria-hidden className="text-zinc-400">(?)</span>
+      {DASH} <span aria-hidden className="text-zinc-300">(?)</span>
       <span className="sr-only"> unavailable</span>
     </span>
   );

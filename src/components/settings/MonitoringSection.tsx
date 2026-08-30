@@ -33,7 +33,7 @@ export function MonitoringSection({ settings, onPatch, disabled }: Props) {
         <h3 id="monitoring-heading" className="text-sm font-semibold tracking-tight text-zinc-100">
           Monitoring
         </h3>
-        <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+        <p className="mt-1 text-xs leading-relaxed text-zinc-300">
           Poll cadence and history window. Intervals snap to the nearest supported tier on save.
         </p>
 
@@ -42,7 +42,7 @@ export function MonitoringSection({ settings, onPatch, disabled }: Props) {
             <label htmlFor="memory-interval-select" className="block text-sm font-medium text-zinc-200">
               Memory poll interval
             </label>
-            <p className="mt-0.5 text-xs text-zinc-500">Tiered sampler — memory tier.</p>
+            <p className="mt-0.5 text-xs text-zinc-300">Tiered sampler — memory tier.</p>
             <select
               id="memory-interval-select"
               value={String(settings.memoryPollIntervalMs)}
@@ -62,7 +62,7 @@ export function MonitoringSection({ settings, onPatch, disabled }: Props) {
             <label htmlFor="process-interval-select" className="block text-sm font-medium text-zinc-200">
               Process poll interval
             </label>
-            <p className="mt-0.5 text-xs text-zinc-500">Tiered sampler — process tier.</p>
+            <p className="mt-0.5 text-xs text-zinc-300">Tiered sampler — process tier.</p>
             <select
               id="process-interval-select"
               value={String(settings.processPollIntervalMs)}
@@ -82,7 +82,7 @@ export function MonitoringSection({ settings, onPatch, disabled }: Props) {
             <label htmlFor="history-retention-select" className="block text-sm font-medium text-zinc-200">
               History retention
             </label>
-            <p className="mt-0.5 text-xs text-zinc-500">How long samples stay on disk (Tier-3 cap 24h).</p>
+            <p className="mt-0.5 text-xs text-zinc-300">How long samples stay on disk (Tier-3 cap 24h).</p>
             <select
               id="history-retention-select"
               value={String(settings.historyRetentionSecs)}

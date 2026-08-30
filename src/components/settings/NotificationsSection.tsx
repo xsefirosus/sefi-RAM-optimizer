@@ -51,7 +51,7 @@ export function NotificationsSection({ settings, onPatch, disabled }: Props) {
         <h3 id="notifications-heading" className="text-sm font-semibold tracking-tight text-zinc-100">
           Notifications
         </h3>
-        <p className="mt-1 text-xs leading-relaxed text-zinc-400">
+        <p className="mt-1 text-xs leading-relaxed text-zinc-300">
           Choose which system events may show a notification. Types respect their per-type cooldowns.
         </p>
 
@@ -63,7 +63,7 @@ export function NotificationsSection({ settings, onPatch, disabled }: Props) {
             >
               <span>
                 <span className="block text-sm font-medium text-zinc-100">{row.label}</span>
-                <span className="mt-0.5 block text-xs text-zinc-400">{row.description}</span>
+                <span className="mt-0.5 block text-xs text-zinc-300">{row.description}</span>
               </span>
               <input
                 type="checkbox"

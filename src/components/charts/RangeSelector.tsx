@@ -45,7 +45,7 @@ export function RangeSelector({ value, onChange, disabled = false }: Props) {
             <span
               className={
                 "block rounded-md px-2.5 py-1 text-xs font-medium tabular-nums transition-colors " +
-                "text-zinc-400 hover:text-zinc-200 " +
+                "text-zinc-300 hover:text-zinc-100 " +
                 "peer-checked:bg-sky-500/20 peer-checked:text-sky-200 " +
                 "peer-checked:shadow-[inset_0_0_0_1px_rgba(56,189,248,0.35)] " +
                 "peer-focus-visible:ring-2 peer-focus-visible:ring-sky-400/60 " +

@@ -97,7 +97,7 @@ export function ViewTabs({ active, onSelect }: Props) {
             data-testid={`tab-${key}`}
             className={
               selected
-                ? "rounded-md bg-sky-500 px-3 py-1 text-xs font-semibold text-white shadow-[0_2px_10px_rgba(14,165,233,0.35)] transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-300"
+                ? "rounded-md bg-sky-500 px-3 py-1 text-xs font-semibold text-zinc-950 shadow-[0_2px_10px_rgba(14,165,233,0.35)] transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-300"
                 : "rounded-md px-3 py-1 text-xs font-medium text-zinc-300 transition hover:bg-white/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-300"
             }
           >

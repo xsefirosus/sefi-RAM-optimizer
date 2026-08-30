@@ -143,7 +143,7 @@ export function DiagnosticsProcessTable({ processes }: Props) {
         <div className="flex items-center gap-3">
           <span
             data-testid="process-count"
-            className="text-xs tabular-nums text-zinc-400"
+            className="text-xs tabular-nums text-zinc-300"
             aria-live="polite"
           >
             {shown} of {total} processes
@@ -154,7 +154,7 @@ export function DiagnosticsProcessTable({ processes }: Props) {
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Filter by name or PID"
             aria-label="Filter processes by name or PID"
-            className="w-52 rounded-lg border border-white/10 bg-white/[0.06] px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-300"
+            className="w-52 rounded-lg border border-white/10 bg-white/[0.06] px-3 py-1.5 text-xs text-zinc-100 placeholder:text-zinc-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-sky-300"
           />
         </div>
       </div>
@@ -167,7 +167,7 @@ export function DiagnosticsProcessTable({ processes }: Props) {
           aria-label="Processes sortable table"
           className="w-full text-left text-sm"
         >
-          <thead className="bg-white/[0.04] text-xs uppercase tracking-widest text-zinc-400">
+          <thead className="bg-white/[0.04] text-xs uppercase tracking-widest text-zinc-300">
             <tr role="row">
               {COLUMNS.map(({ key, label }) => {
                 const active = key === sortKey;
@@ -203,7 +203,7 @@ export function DiagnosticsProcessTable({ processes }: Props) {
                 <td
                   role="gridcell"
                   colSpan={COLUMNS.length}
-                  className="px-4 py-10 text-center text-sm text-zinc-400"
+                  className="px-4 py-10 text-center text-sm text-zinc-300"
                 >
                   Waiting for process data…
                 </td>
@@ -214,7 +214,7 @@ export function DiagnosticsProcessTable({ processes }: Props) {
                   role="gridcell"
                   data-testid="process-filter-empty"
                   colSpan={COLUMNS.length}
-                  className="px-4 py-10 text-center text-sm text-zinc-400"
+                  className="px-4 py-10 text-center text-sm text-zinc-300"
                 >
                   No processes match “{query.trim()}”.
                 </td>
